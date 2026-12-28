@@ -17,8 +17,8 @@ final class WindowCard: NSView {
     private let labels = CardLabels()
     let entry: WindowEntry
     private let icon: NSImage?
-    private let number: Int
-    private var downOnClose = false
+    private let number: Int?
+    private var downOnClose: Bool?
     private var hovering = false
     private let thumbnail = CardImage()
     private var body: CGRect { CGRect(x: 8, y: 7, width: bounds.width - 16, height: bounds.height - 36) }
@@ -61,7 +61,7 @@ final class WindowCard: NSView {
 
     override var isFlipped: Bool { true }
 
-    init(entry: WindowEntry, number: Int, icon: NSImage?, frame: NSRect) {
+    init(entry: WindowEntry, number: Int?, icon: NSImage?, frame: NSRect) {
         self.entry = entry
         self.number = number
         self.icon = icon
@@ -115,6 +115,8 @@ final class WindowCard: NSView {
         downOnClose = hovering && closeRect.contains(convert(event.locationInWindow, from: nil))
     }
     override func mouseUp(with event: NSEvent) {
+        guard let downOnClose else { return }
+        self.downOnClose = nil
         let p = convert(event.locationInWindow, from: nil)
         guard bounds.contains(p), downOnClose == closeRect.contains(p) else { return }
         onPick?(downOnClose)
@@ -137,7 +139,7 @@ final class WindowCard: NSView {
     }
 
     fileprivate func drawLabels() {
-        if number <= 9 {
+        if let number, number <= 9 {
             let badge = CGRect(x: body.minX + 6, y: body.maxY - 26, width: 21, height: 21)
             (selected ? NSColor.systemBlue : .black.withAlphaComponent(0.88)).setFill()
             NSBezierPath(roundedRect: badge, xRadius: 5.5, yRadius: 5.5).fill()

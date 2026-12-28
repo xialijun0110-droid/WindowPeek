@@ -111,6 +111,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     private var task: Task<Void, Never>?
     private var releaseTimer: Timer?
     private var heldModifiers: NSEvent.ModifierFlags = []
+    private let switchMode: SwitchMode
     private var lastMove: CFTimeInterval = 0
     private var wheel = WheelMotion()
     private var wheelLink: CADisplayLink?
@@ -126,6 +127,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
 
     init(preferences: Preferences, screen: NSScreen, triggerLabel: String, previews: PreviewLoader) {
         self.preferences = preferences
+        switchMode = preferences.switchMode
         self.previews = previews
         self.triggerLabel = triggerLabel
         space = screen.visibleFrame
@@ -194,16 +196,15 @@ final class Overview: NSPanel, NSTextFieldDelegate {
 
     func present(reverse: Bool, fromShortcut: Bool) {
         let started = CACurrentMediaTime()
-        let hold = fromShortcut && preferences.holdToSwitch
-        step = reverse ? -1 : (hold ? 1 : 0)
-        if hold {
+        step = reverse ? -1 : (fromShortcut && switchMode == .holdToSwitch ? 1 : 0)
+        if fromShortcut && switchMode != .browse {
             let modifiers = preferences.shortcut.holdModifiers
             heldModifiers = modifiers
-            // 正常由 flagsChanged 立即确认。面板还没成为键盘窗口时才需要轮询兜底。
+            // 正常由 flagsChanged 处理松键，面板还没成为键盘窗口时由轮询兜底。
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
                 guard !NSEvent.modifierFlags.isSuperset(of: modifiers) else { return }
                 timer.invalidate()
-                MainActor.assumeIsolated { self?.confirm() }
+                MainActor.assumeIsolated { self?.handleRelease() }
             }
             releaseTimer = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -213,7 +214,10 @@ final class Overview: NSPanel, NSTextFieldDelegate {
                 let items = try await WindowList.read(offscreen: preferences.includeOffscreen,
                                                       excluded: Set(preferences.excluded))
                 guard let self, !Task.isCancelled else { return }
-                if self.didRelease(NSEvent.modifierFlags) { self.pendingReturn = true }
+                if self.didRelease(NSEvent.modifierFlags) {
+                    self.handleRelease()
+                    guard !self.finished else { return }
+                }
                 let capture = !self.pendingReturn && CGPreflightScreenCaptureAccess()
                 if !self.pendingReturn {
                     self.shots = self.previews.initialImages(items, allowed: capture)
@@ -256,6 +260,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     }
 
     func display(_ items: [WindowEntry], capture: Bool, icons: [pid_t: NSImage] = [:]) {
+        guard !finished else { return }
         // 快速点按时，窗口列表返回前可能已经松手。直接确认目标，避免构建整张网格再销毁。
         if pendingReturn, !items.isEmpty {
             dismiss(items[Grid.wrapped(step, count: items.count)])
@@ -266,7 +271,10 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         canCapture = capture
         ready = true
         render()
-        if !cards.isEmpty, didRelease(NSEvent.modifierFlags) { confirm(); return }
+        if didRelease(NSEvent.modifierFlags) {
+            handleRelease()
+            if finished { return }
+        }
         alphaValue = animated ? 0.35 : 1
         makeKeyAndOrderFront(nil)
         makeFirstResponder(search)
@@ -300,8 +308,9 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         countLabel.stringValue = "\(entries.count) 个窗口"
         gear.frame = CGRect(x: width - 43, y: 18, width: 26, height: 26)
         hint.frame = CGRect(x: searchBox.frame.maxX + 4, y: 22, width: width - searchBox.frame.maxX - 53, height: 19)
-        hint.stringValue = canCapture ? triggerLabel : "需录屏权限"
-        hint.toolTip = canCapture ? "\(triggerLabel)，回车确认，Esc 退出" : "点击齿轮，开启屏幕录制权限"
+        let action = switchMode == .holdToBrowse && !heldModifiers.isEmpty ? "松开收起" : triggerLabel
+        hint.stringValue = canCapture ? action : "需录屏权限"
+        hint.toolTip = canCapture ? "\(action)，回车确认，Esc 退出" : "点击齿轮，开启屏幕录制权限"
         scroll.frame = NSRect(origin: CGPoint(x: 0, y: 54), size: layout.viewport)
         canvas.frame = NSRect(origin: .zero, size: layout.canvas)
         scroll.contentView.scroll(to: .zero)
@@ -313,7 +322,8 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         cardsByID.removeAll(keepingCapacity: true)
         cards = entries.enumerated().map { i, entry in
             if icons[entry.pid] == nil { icons[entry.pid] = NSRunningApplication(processIdentifier: entry.pid)?.icon }
-            let card = WindowCard(entry: entry, number: i + 1, icon: icons[entry.pid], frame: layout.frame(i))
+            let number = switchMode == .holdToBrowse ? nil : i + 1
+            let card = WindowCard(entry: entry, number: number, icon: icons[entry.pid], frame: layout.frame(i))
             cardsByID[entry.id] = card
             card.preview = shots[entry.id]
             card.onHover = { [weak self] in
@@ -373,9 +383,25 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         !heldModifiers.isEmpty && !flags.isSuperset(of: heldModifiers)
     }
 
+    // 无论是快速点按、滚动中松手还是正常松键，浏览模式都不能交付选中项。
+    private func handleRelease() {
+        guard !finished else { return }
+        switch switchMode {
+        case .holdToBrowse: dismiss()
+        case .holdToSwitch: confirm()
+        case .browse: break
+        }
+    }
+
     private func confirm() {
         if !ready { pendingReturn = true; return }
         guard cards.indices.contains(current) else { return }
+        // 浏览时滚轮不会改动选中项。若它早已滑出视野，先露出它，避免直接跳进看不到的窗口。
+        if switchMode == .holdToBrowse, !canvas.visibleRect.intersects(cards[current].frame) {
+            stopWheel()
+            canvas.scrollToVisible(cards[current].frame)
+            return
+        }
         dismiss(cards[current].entry)
     }
 
@@ -449,7 +475,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         if event.type == .scrollWheel, handleWheel(event) { return }
         if event.type == .leftMouseDown, wheelLink != nil { stopWheel() }
         if event.type == .flagsChanged, didRelease(event.modifierFlags) {
-            confirm()
+            handleRelease()
             return
         }
         // 组字和输入法候选由系统处理，避免数字选词或回车时误切窗口。
@@ -461,14 +487,17 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         let key = Int(event.keyCode)
         switch key {
         case kVK_Escape: dismiss()
-        case kVK_Return, kVK_ANSI_KeypadEnter: confirm()
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if !event.isARepeat { confirm() }
         case kVK_Tab: move(flags.contains(.shift) ? -1 : 1)
         case kVK_UpArrow, kVK_DownArrow: move(key == kVK_UpArrow ? -1 : 1, vertical: true)
         case kVK_LeftArrow, kVK_RightArrow: move(key == kVK_LeftArrow ? -1 : 1)
         default:
             let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
                           kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
-            if search.stringValue.isEmpty, let i = digits.firstIndex(of: key), cards.indices.contains(i) {
+            if switchMode != .holdToBrowse, !event.isARepeat, flags.subtracting(heldModifiers).isEmpty,
+               search.stringValue.isEmpty,
+               let i = digits.firstIndex(of: key), cards.indices.contains(i) {
                 dismiss(cards[i].entry)
             } else if flags == .command, key == kVK_ANSI_Comma {
                 openSettings()

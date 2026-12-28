@@ -47,13 +47,13 @@ struct ShortcutTests {
 
         let prefs = Preferences(defaults: store)
         #expect(prefs.shortcut == .optionTab)
-        #expect(!prefs.holdToSwitch)
+        #expect(prefs.switchMode == .browse)
         #expect(prefs.thumbnailWidth == 248 && prefs.columns == 0)
         #expect(prefs.opacity == 0.55 && prefs.blur && prefs.includeOffscreen)
         #expect(prefs.excluded.isEmpty)
 
         prefs.shortcut = try #require(Shortcut(keyCode: UInt16(kVK_Space), modifiers: [.control, .option]))
-        prefs.holdToSwitch = true
+        prefs.switchMode = .holdToSwitch
         prefs.thumbnailWidth = 288
         prefs.columns = 4
         prefs.opacity = 0.9
@@ -63,7 +63,7 @@ struct ShortcutTests {
 
         let loaded = Preferences(defaults: store)
         #expect(loaded.shortcut == prefs.shortcut)
-        #expect(loaded.holdToSwitch)
+        #expect(loaded.switchMode == .holdToSwitch)
         #expect(loaded.thumbnailWidth == 288 && loaded.columns == 4)
         #expect(loaded.opacity == 0.9 && !loaded.blur && !loaded.includeOffscreen)
         #expect(loaded.excluded == prefs.excluded)
@@ -76,10 +76,54 @@ struct ShortcutTests {
         #expect(repaired.shortcut == .optionTab)
         #expect(repaired.columns == 0 && repaired.opacity == 1 && repaired.thumbnailWidth == 168)
     }
+
+    @Test func switchModePreservesPreviousPreferenceUntilExplicitlyChanged() throws {
+        let suite = "WindowPeekTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set(false, forKey: "holdToSwitch")
+        #expect(Preferences(defaults: defaults).switchMode == .browse)
+        defaults.set(true, forKey: "holdToSwitch")
+        let prefs = Preferences(defaults: defaults)
+        #expect(prefs.switchMode == .holdToSwitch)
+        prefs.switchMode = .holdToBrowse
+        #expect(Preferences(defaults: defaults).switchMode == .holdToBrowse)
+        prefs.switchMode = .browse
+        #expect(Preferences(defaults: defaults).switchMode == .browse)
+    }
 }
 
 struct WindowFocusTests {
     private let frame = CGRect(x: -820, y: 60, width: 800, height: 640)
+
+    @Test func lookupHandlesOffscreenOrRecentlyMinimizedWindowsWithoutChangingTarget() {
+        let entry = WindowEntry(id: 42, pid: 53, appName: "测试", title: "文档", frame: frame, onScreen: true)
+        let hidden = WindowEntry(id: 42, pid: 53, appName: "测试", title: "文档", frame: frame, onScreen: false)
+        let id = kCGWindowNumber as String
+        let owner = kCGWindowOwnerPID as String
+        let exact: [String: Any] = [id: entry.id, owner: entry.pid]
+        let other: [[String: Any]] = [[id: entry.id, owner: pid_t(9)], [id: CGWindowID(8), owner: entry.pid]]
+
+        for target in [entry, hidden] {
+            var queries: [CGWindowListOption] = []
+            let row = WindowFocus.windowInfo(target) { option, window in
+                queries.append(option)
+                #expect(window == (option == .optionAll ? kCGNullWindowID : entry.id))
+                return option == .optionAll ? other + [exact] : []
+            }
+            #expect(row?[id] as? CGWindowID == entry.id)
+            #expect(row?[owner] as? pid_t == entry.pid)
+            #expect(queries == (target.onScreen ? [.optionIncludingWindow, .optionAll] : [.optionAll]))
+            let missing = WindowFocus.windowInfo(target) { _, _ in other }
+            #expect(missing == nil)
+        }
+        let visible = WindowFocus.windowInfo(entry) { option, _ in
+            #expect(option == .optionIncludingWindow)
+            return [exact]
+        }
+        #expect(visible != nil)
+    }
 
     @Test func distinguishesWindowsWithMatchingTitles() {
         let other = frame.offsetBy(dx: 900, dy: 0)

@@ -157,12 +157,18 @@ enum WindowFocus {
         return notice
     }
 
-    private static func windowInfo(_ entry: WindowEntry) -> [String: Any]? {
-        let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, entry.id) as? [[String: Any]]
-        return list?.first {
-            $0[kCGWindowNumber as String] as? CGWindowID == entry.id
-                && $0[kCGWindowOwnerPID as String] as? pid_t == entry.pid
+    static func windowInfo(_ entry: WindowEntry, lookup: (CGWindowListOption, CGWindowID) -> [[String: Any]]? = {
+        CGWindowListCopyWindowInfo($0, $1) as? [[String: Any]]
+    }) -> [String: Any]? {
+        func matches(_ row: [String: Any]) -> Bool {
+            row[kCGWindowNumber as String] as? CGWindowID == entry.id
+                && row[kCGWindowOwnerPID as String] as? pid_t == entry.pid
         }
+        if entry.onScreen, let row = lookup(.optionIncludingWindow, entry.id)?.first(where: matches) {
+            return row
+        }
+        // 最小化、隐藏或已移到其他桌面的窗口可能被单窗查询漏掉，仍须同时核对窗口号和进程。
+        return lookup(.optionAll, kCGNullWindowID)?.first(where: matches)
     }
 
     private static func bounds(of info: [String: Any]) -> CGRect? {

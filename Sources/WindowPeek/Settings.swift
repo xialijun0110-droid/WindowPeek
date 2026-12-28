@@ -6,6 +6,10 @@ import Sparkle
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum SwitchMode: String {
+    case browse, holdToSwitch, holdToBrowse
+}
+
 final class Preferences: ObservableObject {
     private let defaults: UserDefaults
 
@@ -18,7 +22,7 @@ final class Preferences: ObservableObject {
             }
         }
     }
-    @Published var holdToSwitch: Bool { didSet { defaults.set(holdToSwitch, forKey: "holdToSwitch") } }
+    @Published var switchMode: SwitchMode { didSet { defaults.set(switchMode.rawValue, forKey: "switchMode") } }
     @Published var thumbnailWidth: Double { didSet { defaults.set(thumbnailWidth, forKey: "thumbnailWidth") } }
     @Published var columns: Int { didSet { defaults.set(columns, forKey: "columns") } }
     @Published var opacity: Double { didSet { defaults.set(opacity, forKey: "opacity") } }
@@ -36,7 +40,9 @@ final class Preferences: ObservableObject {
         shortcut = defaults.data(forKey: "shortcut").flatMap {
             try? JSONDecoder().decode(Shortcut.self, from: $0)
         } ?? .optionTab
-        holdToSwitch = defaults.bool(forKey: "holdToSwitch")
+        // 旧版只保存了是否松手切换，升级时沿用原来的选择。
+        switchMode = defaults.string(forKey: "switchMode").flatMap(SwitchMode.init(rawValue:))
+            ?? (defaults.bool(forKey: "holdToSwitch") ? .holdToSwitch : .browse)
         thumbnailWidth = min(360, max(168, defaults.double(forKey: "thumbnailWidth")))
         columns = min(8, max(0, defaults.integer(forKey: "columns")))
         opacity = min(1, max(0.1, defaults.double(forKey: "opacity")))
@@ -292,9 +298,10 @@ private struct SettingsView: View {
                 Button("恢复默认") { controller.acceptRegistered(.optionTab) }
                     .disabled(preferences.shortcut == .optionTab && !controller.isRecording)
             }
-            Picker("切换方式", selection: $preferences.holdToSwitch) {
-                Text("按一次，自由浏览").tag(false)
-                Text("按住选择，松开切换").tag(true)
+            Picker("切换方式", selection: $preferences.switchMode) {
+                Text("按一次，自由浏览").tag(SwitchMode.browse)
+                Text("按住选择，松开切换").tag(SwitchMode.holdToSwitch)
+                Text("按住浏览，松开收起").tag(SwitchMode.holdToBrowse)
             }
         }
         Section {
