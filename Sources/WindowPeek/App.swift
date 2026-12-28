@@ -1,0 +1,146 @@
+import AppKit
+
+@main
+@MainActor
+final class WindowPeek: NSObject, NSApplicationDelegate {
+    private let preferences = Preferences()
+    private let hotKey = GlobalHotKey()
+    private var statusItem: NSStatusItem!
+    private let browse = NSMenuItem()
+    private var registered = false
+    private var panel: Overview?
+    private var toast: NSPanel?
+    private lazy var settings = SettingsController(preferences: preferences, changeShortcut: { [weak self] value in
+        self?.changeShortcut(value)
+    }, preview: { [weak self] in self?.show() })
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = WindowPeek()
+        app.setActivationPolicy(.accessory)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: "WindowPeek")
+            ?? NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "WindowPeek")
+        image?.isTemplate = true
+        statusItem.button?.image = image
+        let menu = NSMenu()
+        browse.target = self
+        browse.action = #selector(showFromMenu)
+        menu.addItem(browse)
+        menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "退出 WindowPeek", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu
+
+        hotKey.onPress = { [weak self] reverse in self?.pressed(reverse: reverse) }
+        registered = hotKey.register(preferences.shortcut) == noErr
+        updateMenu()
+        if !registered {
+            settings.show(shortcutError: "快捷键或其反向组合已被占用，请重新录入。")
+        } else if !UserDefaults.standard.bool(forKey: "welcomed") {
+            settings.show()
+            UserDefaults.standard.set(true, forKey: "welcomed")
+        }
+    }
+
+    private func updateMenu() {
+        let label = registered ? preferences.shortcut.label : "快捷键未启用"
+        browse.title = "查看窗口     " + label
+        statusItem.button?.toolTip = "WindowPeek · " + label
+    }
+
+    private func changeShortcut(_ value: Shortcut) -> String? {
+        guard hotKey.register(value) == noErr else { return "该组合或它的反向快捷键不可用，请换一组。" }
+        registered = true
+        preferences.shortcut = value
+        updateMenu()
+        return nil
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        hotKey.unregister()
+        panel?.dismiss()
+    }
+
+    @objc private func showSettings() {
+        panel?.dismiss()
+        settings.show()
+    }
+    @objc private func showFromMenu() { show() }
+
+    private func pressed(reverse: Bool) {
+        if settings.isRecording {
+            let shortcut = preferences.shortcut
+            let flags = reverse ? shortcut.modifiers.union(.shift) : shortcut.modifiers
+            if let recorded = Shortcut(keyCode: shortcut.keyCode, modifiers: flags) {
+                settings.acceptRegistered(recorded)
+            }
+        } else if let panel {
+            panel.move(reverse ? -1 : 1)
+        } else {
+            show(fromShortcut: true, reverse: reverse)
+        }
+    }
+
+    private func show(fromShortcut: Bool = false, reverse: Bool = false) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        WindowFocus.cancel()
+        toast?.orderOut(nil)
+        panel?.dismiss()
+        let label = registered ? preferences.shortcut.label + "  切换" : "Tab  切换"
+        let overview = Overview(preferences: preferences, screen: screen, triggerLabel: label)
+        panel = overview
+        overview.onSettings = { [weak self] in self?.showSettings() }
+        overview.onDismiss = { [weak self] entry, close in
+            guard let self else { return }
+            self.panel = nil
+            guard let entry else { return }
+            let done: (String?) -> Void = { [weak self] message in
+                if let message { self?.notice(message, screen: screen) }
+            }
+            if close { WindowFocus.close(entry, completion: done) }
+            else { WindowFocus.activate(entry, completion: done) }
+        }
+        overview.present(reverse: reverse, fromShortcut: fromShortcut)
+    }
+
+    private func notice(_ message: String, screen: NSScreen) {
+        toast?.orderOut(nil)
+        let label = NSTextField(labelWithString: message)
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.sizeToFit()
+        label.setFrameOrigin(CGPoint(x: 18, y: 13))
+        let rect = NSRect(x: screen.visibleFrame.midX - label.frame.width/2 - 18,
+                          y: screen.visibleFrame.minY + 80, width: label.frame.width + 36, height: label.frame.height + 26)
+        let note = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        note.isOpaque = false
+        note.backgroundColor = .clear
+        note.ignoresMouseEvents = true
+        note.hidesOnDeactivate = false
+        note.level = .popUpMenu
+        note.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: rect.size))
+        effect.material = .popover
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 16
+        effect.layer?.masksToBounds = true
+        effect.addSubview(label)
+        note.contentView = effect
+        toast = note
+        note.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self, weak note] in
+            if self?.toast === note { note?.orderOut(nil); self?.toast = nil }
+        }
+    }
+}

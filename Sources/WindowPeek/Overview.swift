@@ -1,0 +1,338 @@
+import AppKit
+import Carbon
+
+private final class Canvas: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private final class FrostedPanel: NSView {
+    private let opacity: CGFloat
+    private let blur: Bool
+    override var isFlipped: Bool { true }
+
+    init(opacity: Double, blur: Bool) {
+        self.opacity = opacity
+        self.blur = blur
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 26
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.32).cgColor
+        if blur {
+            let effect = NSVisualEffectView(frame: bounds)
+            effect.material = .underWindowBackground
+            effect.blendingMode = .behindWindow
+            effect.state = .active
+            effect.autoresizingMask = [.width, .height]
+            addSubview(effect)
+        }
+        let tint = NSView(frame: bounds)
+        tint.autoresizingMask = [.width, .height]
+        tint.wantsLayer = true
+        addSubview(tint)
+        updateTint()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateTint()
+    }
+
+    private func updateTint() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let base = NSColor(white: dark ? 0.10 : 0.94, alpha: opacity)
+        subviews.last?.layer?.backgroundColor = base.cgColor
+    }
+}
+
+final class Overview: NSPanel, NSTextFieldDelegate {
+    override var canBecomeKey: Bool { true }
+    private let preferences: Preferences
+    private let space: NSRect
+    private let container: NSView
+    private let canvas = Canvas()
+    private let scroll = NSScrollView()
+    private let selection = NSView()
+    private let search = NSTextField()
+    private let searchBox = NSView()
+    private let hint = NSTextField(labelWithString: "")
+    private let countLabel = NSTextField(labelWithString: "")
+    private let empty = NSTextField(labelWithString: "")
+    private let gear = NSButton()
+    private var grid: Grid?
+    private var all: [WindowEntry] = []
+    private var cards: [WindowCard] = []
+    private var icons: [pid_t: NSImage] = [:]
+    private var shots: [CGWindowID: NSImage] = [:]
+    private var current = 0
+    private var step = 0
+    private var task: Task<Void, Never>?
+    private var releaseTimer: Timer?
+    private var ready = false
+    private var pendingReturn = false
+    private var finished = false
+    private var renderError = false
+    private var canCapture = false
+    private var triggerLabel: String
+    private let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    var onDismiss: ((WindowEntry?, Bool) -> Void)?
+    var onSettings: (() -> Void)?
+
+    init(preferences: Preferences, screen: NSScreen, triggerLabel: String) {
+        self.preferences = preferences
+        self.triggerLabel = triggerLabel
+        space = screen.visibleFrame
+        container = FrostedPanel(opacity: preferences.opacity, blur: preferences.blur)
+        super.init(contentRect: CGRect(x: 0, y: 0, width: 550, height: 260),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isFloatingPanel = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
+        isMovable = false
+        animationBehavior = .none
+        acceptsMouseMovedEvents = true
+        contentView = container
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
+        scroll.documentView = canvas
+        container.addSubview(scroll)
+        selection.wantsLayer = true
+        selection.layer?.cornerRadius = 17
+        selection.layer?.cornerCurve = .continuous
+        selection.layer?.borderWidth = 1
+        selection.layer?.shadowOpacity = 0.10
+        selection.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        selection.layer?.shadowRadius = 8
+        canvas.addSubview(selection)
+
+        searchBox.wantsLayer = true
+        searchBox.layer?.cornerRadius = 17
+        container.addSubview(searchBox)
+        let glass = NSImageView(frame: CGRect(x: 15, y: 8, width: 17, height: 18))
+        glass.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        glass.contentTintColor = .labelColor
+        searchBox.addSubview(glass)
+        search.delegate = self
+        search.placeholderString = "搜索应用、窗口…"
+        search.focusRingType = .none
+        search.isBezeled = false
+        search.drawsBackground = false
+        search.font = .systemFont(ofSize: 14)
+        search.usesSingleLineMode = true
+        search.cell?.isScrollable = true
+        searchBox.addSubview(search)
+        for label in [hint, countLabel, empty] {
+            label.font = .systemFont(ofSize: 12, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            container.addSubview(label)
+        }
+        hint.alignment = .right
+        empty.alignment = .center
+        empty.font = .systemFont(ofSize: 15)
+        gear.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "设置")
+        gear.isBordered = false
+        gear.imagePosition = .imageOnly
+        gear.target = self
+        gear.action = #selector(openSettings)
+        gear.toolTip = "WindowPeek 设置"
+        container.addSubview(gear)
+    }
+
+    func present(reverse: Bool, fromShortcut: Bool) {
+        let hold = fromShortcut && preferences.holdToSwitch
+        step = reverse ? -1 : (hold ? 1 : 0)
+        if hold {
+            let modifiers = preferences.shortcut.modifiers.subtracting(.shift)
+            // 关注修饰键状态，松开 Tab 本身不应触发切换。
+            let timer = Timer(timeInterval: 0.025, repeats: true) { [weak self] timer in
+                guard !NSEvent.modifierFlags.isSuperset(of: modifiers) else { return }
+                timer.invalidate()
+                MainActor.assumeIsolated { self?.confirm() }
+            }
+            releaseTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        task = Task { [weak self, preferences] in
+            do {
+                let items = try await WindowList.read(offscreen: preferences.includeOffscreen,
+                                                      excluded: Set(preferences.excluded))
+                guard let self, !Task.isCancelled else { return }
+                let capture = CGPreflightScreenCaptureAccess()
+                self.display(items, capture: capture)
+                guard capture, !items.isEmpty, !self.finished else { return }
+                try await WindowList.thumbnails(items, width: Int(preferences.thumbnailWidth * 2)) { [weak self] id, image in
+                    guard let self, !self.finished else { return }
+                    self.setPreview(id, NSImage(cgImage: image, size: .zero))
+                }
+            } catch {
+                guard let self, !Task.isCancelled, !self.finished else { return }
+                if !self.ready {
+                    self.renderError = true
+                    self.display([], capture: false)
+                } else {
+                    self.hint.stringValue = "预览不可用"
+                    self.hint.toolTip = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func setPreview(_ id: CGWindowID, _ image: NSImage) {
+        shots[id] = image
+        cards.first { $0.entry.id == id }?.preview = image
+    }
+
+    func display(_ items: [WindowEntry], capture: Bool, icons: [pid_t: NSImage] = [:]) {
+        all = items
+        self.icons = icons
+        canCapture = capture
+        ready = true
+        render()
+        if pendingReturn, !cards.isEmpty { confirm(); return }
+        alphaValue = animated ? 0 : 1
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(search)
+        if animated {
+            NSAnimationContext.runAnimationGroup {
+                $0.duration = 0.13
+                $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func render() {
+        let entries = search.stringValue.isEmpty ? all : all.filter { $0.matches(search.stringValue) }
+        let layout = Grid(count: entries.count, screen: space.size,
+                          preferredWidth: preferences.thumbnailWidth, fixedColumns: preferences.columns)
+        grid = layout
+        let width = layout.viewport.width
+        let height = layout.viewport.height + 68
+        let rect = NSRect(x: floor(space.midX - width/2), y: floor(space.midY - height/2), width: width, height: height)
+        setFrame(rect, display: false)
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        selection.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.20 : 0.65).cgColor
+        selection.layer?.borderColor = NSColor.white.withAlphaComponent(dark ? 0.28 : 0.72).cgColor
+        searchBox.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.16 : 0.76).cgColor
+        let searchWidth = min(358, width - 238)
+        searchBox.frame = CGRect(x: floor((width - searchWidth)/2), y: 14, width: searchWidth, height: 34)
+        search.frame = CGRect(x: 39, y: 7, width: searchWidth - 52, height: 20)
+        countLabel.frame = CGRect(x: 22, y: 22, width: 94, height: 19)
+        countLabel.stringValue = "\(entries.count) 个窗口"
+        gear.frame = CGRect(x: width - 43, y: 18, width: 26, height: 26)
+        hint.frame = CGRect(x: searchBox.frame.maxX + 4, y: 22, width: width - searchBox.frame.maxX - 53, height: 19)
+        hint.stringValue = canCapture ? triggerLabel : "需录屏权限"
+        hint.toolTip = canCapture ? "Tab 切换，回车确认，Esc 退出" : "点击齿轮，开启屏幕录制权限"
+        scroll.frame = NSRect(origin: CGPoint(x: 0, y: 54), size: layout.viewport)
+        canvas.frame = NSRect(origin: .zero, size: layout.canvas)
+        scroll.contentView.scroll(to: .zero)
+        empty.frame = CGRect(x: 0, y: 54 + layout.viewport.height / 2 - 13, width: width, height: 26)
+        empty.isHidden = !entries.isEmpty
+        empty.stringValue = renderError ? "无法读取窗口，请稍后再试" : (all.isEmpty ? "没有可展示的窗口" : "没有匹配的窗口")
+        selection.isHidden = entries.isEmpty
+        cards.forEach { $0.removeFromSuperview() }
+        cards = entries.enumerated().map { i, entry in
+            if icons[entry.pid] == nil { icons[entry.pid] = NSRunningApplication(processIdentifier: entry.pid)?.icon }
+            let card = WindowCard(entry: entry, number: i + 1, icon: icons[entry.pid], frame: layout.frame(i))
+            card.preview = shots[entry.id]
+            card.onHover = { [weak self] in self?.select(i) }
+            card.onPick = { [weak self] close in self?.dismiss(entry, close: close) }
+            canvas.addSubview(card)
+            return card
+        }
+        select(layout.move(from: 0, horizontal: step), animate: false)
+        step = 0
+        invalidateShadow()
+    }
+
+    private func select(_ index: Int, animate: Bool = true) {
+        guard let grid, cards.indices.contains(index) else { return }
+        if cards.indices.contains(current) { cards[current].selected = false }
+        current = index
+        cards[current].selected = true
+        let frame = grid.frame(current).insetBy(dx: 1, dy: 0)
+        if animate && animated {
+            NSAnimationContext.runAnimationGroup {
+                $0.duration = 0.145
+                $0.timingFunction = CAMediaTimingFunction(controlPoints: 0.21, 0.74, 0.28, 1)
+                selection.animator().frame = frame
+            }
+        } else {
+            selection.frame = frame
+        }
+        canvas.scrollToVisible(frame)
+    }
+
+    func move(_ direction: Int, vertical: Bool = false) {
+        guard let grid else { step += direction; return }
+        select(grid.move(from: current, horizontal: vertical ? 0 : direction, vertical: vertical ? direction : 0))
+    }
+
+    func controlTextDidChange(_ obj: Notification) { render() }
+
+    private func confirm() {
+        if !ready { pendingReturn = true; return }
+        guard cards.indices.contains(current) else { return }
+        dismiss(cards[current].entry)
+    }
+
+    @objc private func openSettings() {
+        dismiss()
+        onSettings?()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        if !finished { dismiss() }
+    }
+
+    func dismiss(_ entry: WindowEntry? = nil, close: Bool = false) {
+        guard !finished else { return }
+        finished = true
+        task?.cancel()
+        task = nil
+        releaseTimer?.invalidate()
+        releaseTimer = nil
+        shots.removeAll()
+        cards.forEach { $0.preview = nil }
+        orderOut(nil)
+        onDismiss?(entry, close)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        // 组字和输入法候选由系统处理，避免数字选词或回车时误切窗口。
+        guard event.type == .keyDown, (firstResponder as? NSTextView)?.hasMarkedText() != true else {
+            super.sendEvent(event)
+            return
+        }
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        let key = Int(event.keyCode)
+        switch key {
+        case kVK_Escape: dismiss()
+        case kVK_Return, kVK_ANSI_KeypadEnter: confirm()
+        case kVK_Tab: move(flags.contains(.shift) ? -1 : 1)
+        case kVK_UpArrow, kVK_DownArrow: move(key == kVK_UpArrow ? -1 : 1, vertical: true)
+        case kVK_LeftArrow, kVK_RightArrow: move(key == kVK_LeftArrow ? -1 : 1)
+        default:
+            let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+                          kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+            if search.stringValue.isEmpty, let i = digits.firstIndex(of: key), cards.indices.contains(i) {
+                dismiss(cards[i].entry)
+            } else if flags == .command, key == kVK_ANSI_Comma {
+                openSettings()
+            } else {
+                super.sendEvent(event)
+            }
+        }
+    }
+}

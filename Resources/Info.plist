@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleDisplayName</key><string>WindowPeek</string>
+  <key>CFBundleName</key><string>WindowPeek</string>
+  <key>CFBundleExecutable</key><string>WindowPeek</string>
+  <key>CFBundleIconFile</key><string>WindowPeek</string>
+  <key>CFBundleIdentifier</key><string>io.github.xialijun0110-droid.WindowPeek</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© 2026 XIA (xialijun0110-droid) · 仅限非商业用途</string>
+  <key>NSScreenCaptureUsageDescription</key><string>在窗口总览中显示各窗口的缩略图。仅在本机内存处理，关闭总览后释放。</string>
+  <key>NSAccessibilityUsageDescription</key><string>定位并切换到你选中的窗口，或在你点击关闭按钮时关闭该窗口。</string>
+</dict>
+</plist>
