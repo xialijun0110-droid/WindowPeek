@@ -25,6 +25,7 @@
   <key>SUAllowsAutomaticUpdates</key><false/>
   <key>SUVerifyUpdateBeforeExtraction</key><true/>
   <key>SURequireSignedFeed</key><true/>
+  <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
   <key>SURequireFeedBundleIdentifier</key><true/>
   <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
   <key>SUAllowsPackageUpdates</key><false/>

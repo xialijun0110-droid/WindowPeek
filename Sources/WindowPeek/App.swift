@@ -3,21 +3,22 @@ import Sparkle
 
 @main
 @MainActor
-final class WindowPeek: NSObject, NSApplicationDelegate {
+final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
     private let hotKey = GlobalHotKey()
     private var statusItem: NSStatusItem!
     private let browse = NSMenuItem()
     private let checkUpdates = NSMenuItem()
-    private lazy var updateController = SPUStandardUpdaterController(
-        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: self
+    private lazy var updateDriver = UpdateDriver(hostBundle: .main, delegate: self)
+    private lazy var updater = SPUUpdater(
+        hostBundle: .main, applicationBundle: .main, userDriver: updateDriver, delegate: updateDriver
     )
     private var registered = false
     private var panel: Overview?
     private var toast: NSPanel?
     private lazy var settings = SettingsController(
         preferences: preferences,
-        updater: updateController.updater,
+        updater: updater,
         changeShortcut: { [weak self] value in self?.changeShortcut(value) },
         preview: { [weak self] in self?.show() }
     )
@@ -41,10 +42,22 @@ final class WindowPeek: NSObject, NSApplicationDelegate {
         browse.action = #selector(showFromMenu)
         menu.addItem(browse)
         menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
-        // 由 Sparkle 校验菜单可用状态，关闭自动检查后仍可手动检查。
         checkUpdates.title = "检查更新…"
-        checkUpdates.target = updateController
-        checkUpdates.action = #selector(SPUStandardUpdaterController.checkForUpdates(_:))
+        checkUpdates.target = self
+        checkUpdates.action = #selector(checkForUpdates)
+        updateDriver.retryStatus = { [weak self] attempt in
+            self?.checkUpdates.title = attempt.map { "取消更新重试（\($0)/\(UpdateRoute.retryDelays.count)）" } ?? "检查更新…"
+            if let attempt, let screen = NSScreen.main {
+                let source = attempt % 2 == 1 ? "备用" : "主"
+                self?.notice("连接中断，正在重试\(source)地址（\(attempt)/\(UpdateRoute.retryDelays.count)）", screen: screen)
+            }
+        }
+        do {
+            try updater.start()
+        } catch {
+            checkUpdates.title = "更新服务不可用"
+            checkUpdates.toolTip = error.localizedDescription
+        }
         menu.addItem(checkUpdates)
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 WindowPeek", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -59,6 +72,18 @@ final class WindowPeek: NSObject, NSApplicationDelegate {
             settings.show()
             UserDefaults.standard.set(true, forKey: "welcomed")
         }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem !== checkUpdates || updateDriver.isWaitingForManualRetry || updater.canCheckForUpdates
+    }
+
+    @objc private func checkForUpdates() {
+        if updateDriver.isWaitingForManualRetry {
+            updateDriver.cancelRetry()
+            return
+        }
+        updater.checkForUpdates()
     }
 
     private func updateMenu() {
@@ -81,6 +106,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        updateDriver.cancelRetry()
         hotKey.unregister()
         panel?.dismiss()
     }

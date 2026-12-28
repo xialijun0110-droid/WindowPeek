@@ -17,6 +17,8 @@ import xml.etree.ElementTree as ET
 REPO = "xialijun0110-droid/WindowPeek"
 URL = "https://github.com/" + REPO
 FEED = URL + "/releases/latest/download/appcast.xml"
+MIRROR_REF = "refs/heads/updates"
+MIRROR_MARKER = ".windowpeek-mirror"
 PLIST = "Resources/Info.plist"
 START, END = "<!-- release:start -->", "<!-- release:end -->"
 ARCHS = ("arm64", "x86_64")
@@ -38,14 +40,14 @@ def run(*args, **kwargs):
 
 def remote_read(*args, binary=False):
     # 只重试只读请求。创建草稿、推送和公开发布的响应丢失时不能盲目重发。
-    for attempt in range(3):
+    for attempt in range(5):
         try:
-            data = subprocess.check_output(args)
+            data = subprocess.check_output(args, stderr=subprocess.DEVNULL if binary else None)
             return data if binary else data.decode().strip()
         except subprocess.CalledProcessError:
-            if attempt == 2:
+            if attempt == 4:
                 raise
-            time.sleep(2 ** attempt)
+            time.sleep(min(4, 2 ** attempt))
 
 
 def version_tuple(value):
@@ -118,6 +120,19 @@ def inspect_dmg(dmg, info, mount):
 
 def download_url(version):
     return f"{URL}/releases/download/v{version}/WindowPeek-{version}.dmg"
+
+
+def mirror_version(data):
+    items = ET.fromstring(data).findall("channel/item")
+    require(len(items) == 1, "镜像清单必须指向唯一版本")
+    version = items[0].findtext(SPARKLE + "shortVersionString", "")
+    version_tuple(version)
+    packages = items[0].findall("enclosure")
+    require(len(packages) == 1 and packages[0].get("url") == download_url(version)
+            and packages[0].get(SPARKLE + "edSignature"), "镜像清单的下载地址或签名不完整")
+    build = items[0].findtext(SPARKLE + "version", "")
+    require(build.isdecimal(), "镜像清单缺少构建号")
+    return version, int(build)
 
 
 def installation(version, rule, identity, notarized):
@@ -230,6 +245,55 @@ class GitHub:
                 time.sleep(2 ** attempt)
         raise ValueError(f"GitHub 的 {ref} README 与预览不符")
 
+    def mirror_head(self):
+        lines = remote_read(*self.git, "ls-remote", "origin", MIRROR_REF, "refs/tags/updates")
+        refs = {ref: sha for sha, ref in (line.split() for line in lines.splitlines())}
+        require("refs/tags/updates" not in refs, "存在同名 updates 标签，无法确定 Raw 下载分支")
+        return refs.get(MIRROR_REF)
+
+    def publish_mirror(self, files):
+        """只接收已验签并与正式版公开下载逐字节核对过的附件，支持原样重试。"""
+        feed = files["appcast.xml"].read_bytes()
+        version, build = mirror_version(feed)
+        dmg = f"WindowPeek-{version}.dmg"
+        require(set(files) == {"appcast.xml", dmg}, "镜像附件与版本不符")
+
+        # 直接写 Git 对象，避免受 .gitignore、换行转换及 LFS 过滤影响，不切换工作区。
+        def blob(data):
+            return subprocess.check_output(["git", "hash-object", "-w", "--stdin"], input=data).decode().strip()
+
+        changes = {MIRROR_MARKER: blob((URL + "\n").encode()), "appcast.xml": blob(feed),
+                   dmg: blob(files[dmg].read_bytes())}
+        head = self.mirror_head()
+        entries = {}
+        if head:
+            remote_read(*self.git, "fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", MIRROR_REF)
+            for line in output("git", "ls-tree", "-z", head).split("\0")[:-1]:
+                attrs, name = line.split("\t", 1)
+                mode, kind, oid = attrs.split()
+                require(mode == "100644" and kind == "blob" and (name in {MIRROR_MARKER, "appcast.xml"}
+                        or re.fullmatch(r"WindowPeek-[0-9]+\.[0-9]+\.[0-9]+\.dmg", name)),
+                        "远端 updates 含非镜像文件，停止同步")
+                entries[name] = oid
+            require(entries.get(MIRROR_MARKER) == changes[MIRROR_MARKER] and "appcast.xml" in entries,
+                    "远端 updates 不是本项目创建的镜像分支")
+            if all(entries.get(name) == oid for name, oid in changes.items()):
+                return head
+            require(dmg not in entries, "已有同名安装包或版本清单不一致，拒绝覆盖")
+            old, old_build = mirror_version(subprocess.check_output(["git", "cat-file", "blob", entries["appcast.xml"]]))
+            require(version_tuple(version) > version_tuple(old) and build > old_build,
+                    "镜像版本或构建号不能回退")
+
+        entries.update(changes)
+        tree = output("git", "mktree", input="".join(
+            f"100644 blob {oid}\t{name}\n" for name, oid in entries.items()))
+        commit = output("git", "-c", "user.name=" + self.author, "-c", "user.email=" + self.email,
+                        "commit-tree", tree, *(["-p", head] if head else []), "-m", "Mirror WindowPeek v" + version)
+        # 单次快进同时更新清单和安装包。旧版 DMG 保留给仍读到 CDN 缓存清单的客户端。
+        run(*self.git, "push", "--no-follow-tags", "origin", f"{commit}:{MIRROR_REF}")
+        require(self.mirror_head() == commit, "远端 updates 未指向已校验的镜像提交")
+        return commit
+
     def publish(self, source, base, refs, tag, notes, files):
         run("git", "-C", source, "-c", "user.name=" + self.author, "-c", "user.email=" + self.email,
             "commit", "--only", "-m", "Release WindowPeek " + tag, "--", PLIST, "README.md")
@@ -265,7 +329,8 @@ class GitHub:
                     link = FEED if name == "appcast.xml" else download_url(tag[1:])
                     dest = file.with_suffix(".download")
                     run("curl", "--proto", "=https", "--proto-redir", "=https", "--fail", "--location",
-                        "--silent", "--show-error", "--max-time", "90", "-o", dest, link)
+                        "--silent", "--show-error", "--max-time", "90", "--retry", "3", "--retry-all-errors",
+                        "-o", dest, link)
                     require(dest.read_bytes() == file.read_bytes(), f"公开下载的 {name} 校验失败")
                 break
             except (ValueError, subprocess.CalledProcessError):
@@ -274,13 +339,21 @@ class GitHub:
                     raise
                 time.sleep(2 ** attempt)
 
-        print(f"公开下载已通过校验，正在将 main 快进至 {tag}…", flush=True)
-        require(self.refs(tag) == expected and clean_head() == base,
-                "发布期间分支已变化，请核对正式版标签并手动合入版本提交")
-        run(*self.git, "push", "origin", f"{commit}:refs/heads/main")
-        run("git", "merge", "--ff-only", commit)
-        self.verify_readme("main", readme)
-        print("已发布并通过校验：" + URL + "/releases/tag/" + tag)
+        try:
+            print(f"公开下载已通过校验，正在将 main 快进至 {tag}…", flush=True)
+            require(self.refs(tag) == expected and clean_head() == base,
+                    "发布期间分支已变化，请核对正式版标签并手动合入版本提交")
+            run(*self.git, "push", "origin", f"{commit}:refs/heads/main")
+            run("git", "merge", "--ff-only", commit)
+            self.verify_readme("main", readme)
+            print("已发布并通过校验：" + URL + "/releases/tag/" + tag)
+        finally:
+            # 主分支或 README 回读中断时仍同步已公开的附件。镜像失败不回滚正式版。
+            try:
+                mirror = self.publish_mirror(files)
+                print(f"备用更新源已核对远端提交 {mirror}，Raw 缓存可能稍后刷新。")
+            except (OSError, ValueError, KeyError, ET.ParseError, subprocess.CalledProcessError) as error:
+                print(f"正式版 {tag} 已公开，备用更新源未通过校验，请仅重试镜像同步：{error}", file=sys.stderr)
 
 
 def release(args):

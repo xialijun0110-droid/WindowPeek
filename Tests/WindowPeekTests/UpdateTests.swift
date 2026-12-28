@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import Sparkle
 @testable import WindowPeek
 
 struct UpdateTests {
@@ -26,9 +27,82 @@ struct UpdateTests {
         let bytes = try #require(Data(base64Encoded: key))
         _ = try Curve25519.Signing.PublicKey(rawRepresentation: bytes)
         #expect(info["SURequireSignedFeed"] as? Bool == true)
+        #expect(info["SUSignedFeedFailureExpirationInterval"] as? Int == 0)
         #expect(info["SURequireFeedBundleIdentifier"] as? Bool == true)
         #expect(info["SUVerifyUpdateBeforeExtraction"] as? Bool == true)
         #expect(info["SUAllowsPackageUpdates"] as? Bool == false)
         #expect(info["SUFeedURL"] as? String == "https://github.com/xialijun0110-droid/WindowPeek/releases/latest/download/appcast.xml")
+    }
+}
+
+struct UpdateRetryTests {
+    private func nested(_ code: URLError.Code) -> NSError {
+        let underlying = NSError(domain: NSURLErrorDomain, code: code.rawValue)
+        let wrapped = NSError(domain: SUSparkleErrorDomain, code: Int(SUError.downloadError.rawValue),
+                              userInfo: [NSUnderlyingErrorKey: underlying])
+        return NSError(domain: SUSparkleErrorDomain, code: Int(SUError.downloadError.rawValue),
+                       userInfo: [NSUnderlyingErrorKey: wrapped])
+    }
+
+    @Test func transientTLSFailureUsesAlternateSourcesAndStops() {
+        let error = nested(.secureConnectionFailed)
+        #expect(UpdateIssue.classify(error) == .connection)
+        #expect(UpdateRoute.retryDelays == [1, 2, 4])
+        var route = UpdateRoute()
+        for attempt in 0...3 {
+            route.attempt = attempt
+            #expect(route.shouldRetry(error) == (attempt < 3))
+            let mirror = "https://raw.githubusercontent.com/xialijun0110-droid/WindowPeek/updates/appcast.xml"
+            #expect(route.feed == (attempt % 2 == 1 ? mirror : nil))
+        }
+        let message = UpdateIssue.classify(error).message(for: error, route: route) as NSError
+        #expect(message.localizedDescription == "无法连接更新服务器")
+        #expect(message.localizedRecoverySuggestion?.contains("3 次") == true)
+    }
+
+    @Test func signatureFailureInsideParseErrorTakesPrecedence() {
+        let parse = Int(SUError.appcastParseError.rawValue)
+        for code: SUError in [.signatureError, .validationError] {
+            let signature = NSError(domain: SUSparkleErrorDomain, code: Int(code.rawValue))
+            let invalid = NSError(domain: SUSparkleErrorDomain, code: parse, userInfo: [NSUnderlyingErrorKey: signature])
+            #expect(UpdateIssue.classify(invalid) == .signature)
+            #expect(!UpdateRoute().shouldRetry(invalid))
+        }
+        #expect(UpdateIssue.classify(NSError(domain: SUSparkleErrorDomain, code: parse)) == .malformedFeed)
+    }
+
+    @Test func cancellationValidationAndInstallationDoNotRetry() {
+        var route = UpdateRoute()
+        for code: URLError.Code in [.cancelled, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                                    .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot] {
+            #expect(!route.shouldRetry(nested(code)))
+        }
+        for code: SUError in [.signatureError, .validationError, .noUpdateError,
+                              .appcastParseError, .installationCanceledError] {
+            let error = NSError(domain: SUSparkleErrorDomain, code: Int(code.rawValue),
+                                userInfo: [NSUnderlyingErrorKey: nested(.timedOut)])
+            #expect(!route.shouldRetry(error))
+        }
+        route.stage = .downloading
+        #expect(route.shouldRetry(nested(.networkConnectionLost)))
+        route.stage = .installing
+        #expect(!route.shouldRetry(nested(.networkConnectionLost)))
+        route.stage = .checking
+        route.cancelled = true
+        #expect(!route.shouldRetry(nested(.timedOut)))
+    }
+
+    @Test func mirrorsOnlyMatchingOfficialVersionAndPackage() throws {
+        let root = "https://github.com/xialijun0110-droid/WindowPeek/releases/download"
+        let url = try #require(URL(string: root + "/v1.2.3/WindowPeek-1.2.3.dmg"))
+        var route = UpdateRoute()
+        #expect(route.mirroredPackage(url, version: "1.2.3") == nil)
+        route.attempt = 1
+        let expected = "https://raw.githubusercontent.com/xialijun0110-droid/WindowPeek/updates/WindowPeek-1.2.3.dmg"
+        #expect(route.mirroredPackage(url, version: "1.2.3")?.absoluteString == expected)
+        #expect(route.mirroredPackage(url, version: "1.2.4") == nil)
+        #expect(route.mirroredPackage(url, version: "../x") == nil)
+        let other = URL(string: "https://example.org/v1.2.3/WindowPeek-1.2.3.dmg")
+        #expect(route.mirroredPackage(other, version: "1.2.3") == nil)
     }
 }
