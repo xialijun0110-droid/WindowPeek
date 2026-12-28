@@ -1,6 +1,43 @@
 import AppKit
 import Carbon
 
+// 只平滑没有相位和像素精度的普通滚轮。触控板的惯性滚动仍交给 AppKit。
+struct WheelMotion {
+    private(set) var target: CGFloat?
+    private var position: CGFloat = 0
+    private var lastTick: CFTimeInterval = 0
+    private var quietUntil: CFTimeInterval = 0
+
+    mutating func noteScroll(now: CFTimeInterval) { quietUntil = now + 0.10 }
+    func busy(now: CFTimeInterval) -> Bool { target != nil || now < quietUntil }
+
+    mutating func push(_ distance: CGFloat, from origin: CGFloat, limit: CGFloat, now: CFTimeInterval) {
+        guard distance != 0, limit > 0 else { return }
+        // 反向时立即丢弃之前未走完的距离，避免滚轮反向后画面还向前滑。
+        let previous = target ?? origin
+        let start = (previous - origin) * distance < 0 ? origin : previous
+        if target == nil || start == origin {
+            lastTick = now
+            position = origin
+        }
+        target = min(limit, max(0, start + distance))
+    }
+
+    mutating func tick(from origin: CGFloat, now: CFTimeInterval) -> CGFloat {
+        guard let target else { return origin }
+        let elapsed = max(0, now - lastTick)
+        lastTick = now
+        // 保留小数位置，避免高刷新率下被 NSClipView 逐帧取整后无法到达终点。
+        let remaining = (target - position) * exp(-elapsed / 0.032)
+        if abs(remaining) < 0.75 {
+            self.target = nil
+            return target
+        }
+        position = target - remaining
+        return position
+    }
+}
+
 private final class Canvas: NSView {
     override var isFlipped: Bool { true }
 }
@@ -75,6 +112,8 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     private var releaseTimer: Timer?
     private var heldModifiers: NSEvent.ModifierFlags = []
     private var lastMove: CFTimeInterval = 0
+    private var wheel = WheelMotion()
+    private var wheelLink: CADisplayLink?
     private var ready = false
     private var pendingReturn = false
     private var finished = false
@@ -188,6 +227,12 @@ final class Overview: NSPanel, NSTextFieldDelegate {
                 let refresh = self.previews.refreshOrder(order.map { items[$0] })
                 try await WindowList.thumbnails(refresh, width: pixels) { [weak self] entry, image in
                     guard let self, !self.finished, !Task.isCancelled else { return }
+                    // 在抓图队列的交付点让出主线程，滚动期间不换图也不继续排入更多截图。
+                    while self.wheel.busy(now: CACurrentMediaTime()) {
+                        do { try await Task.sleep(nanoseconds: 32_000_000) }
+                        catch { return }
+                        guard !self.finished, !Task.isCancelled else { return }
+                    }
                     let preview = NSImage(cgImage: image, size: .zero)
                     self.previews.remember(preview, bitmap: image, for: entry)
                     self.setPreview(entry.id, preview)
@@ -235,6 +280,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     }
 
     private func render() {
+        stopWheel()
         let entries = search.stringValue.isEmpty ? all : all.filter { $0.matches(search.stringValue) }
         let layout = Grid(count: entries.count, screen: space.size,
                           preferredWidth: preferences.thumbnailWidth, fixedColumns: preferences.columns)
@@ -270,7 +316,11 @@ final class Overview: NSPanel, NSTextFieldDelegate {
             let card = WindowCard(entry: entry, number: i + 1, icon: icons[entry.pid], frame: layout.frame(i))
             cardsByID[entry.id] = card
             card.preview = shots[entry.id]
-            card.onHover = { [weak self] in self?.select(i) }
+            card.onHover = { [weak self] in
+                guard let self, !self.wheel.busy(now: CACurrentMediaTime()) else { return false }
+                self.select(i, reveal: false)
+                return true
+            }
             card.onPick = { [weak self] close in self?.dismiss(entry, close: close) }
             canvas.addSubview(card)
             return card
@@ -280,7 +330,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         invalidateShadow()
     }
 
-    private func select(_ index: Int, animate: Bool = true) {
+    private func select(_ index: Int, animate: Bool = true, reveal: Bool = true) {
         guard let grid, cards.indices.contains(index), !cards[index].selected else { return }
         let now = CACurrentMediaTime()
         let elapsed = now - lastMove
@@ -307,10 +357,12 @@ final class Overview: NSPanel, NSTextFieldDelegate {
             slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.72, 0.32, 1)
             layer.add(slide, forKey: "slide")
         }
-        if !canvas.visibleRect.contains(frame) { canvas.scrollToVisible(frame) }
+        // 只有键盘导航需要自动露出卡片，鼠标悬停在半露出的卡片上时不挪动视口。
+        if reveal && !canvas.visibleRect.contains(frame) { canvas.scrollToVisible(frame) }
     }
 
     func move(_ direction: Int, vertical: Bool = false) {
+        stopWheel()
         guard let grid else { step += direction; return }
         select(grid.move(from: current, horizontal: vertical ? 0 : direction, vertical: vertical ? direction : 0))
     }
@@ -340,6 +392,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     func dismiss(_ entry: WindowEntry? = nil, close: Bool = false) {
         guard !finished else { return }
         finished = true
+        stopWheel()
         task?.cancel()
         task = nil
         releaseTimer?.invalidate()
@@ -350,7 +403,51 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         cards.forEach { $0.preview = nil }
     }
 
+    func noteScroll() { wheel.noteScroll(now: CACurrentMediaTime()) }
+
+    private func stopWheel() {
+        wheelLink?.invalidate()
+        wheelLink = nil
+        wheel = WheelMotion()
+    }
+
+    private func handleWheel(_ event: NSEvent) -> Bool {
+        let clip = scroll.contentView
+        let limit = canvas.frame.height - clip.bounds.height
+        guard limit > 0, scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil)) else {
+            return false
+        }
+        if !animated || event.hasPreciseScrollingDeltas || !event.phase.isEmpty || !event.momentumPhase.isEmpty ||
+            event.scrollingDeltaY == 0 || !event.modifierFlags.intersection([.control, .command]).isEmpty {
+            if wheelLink != nil { stopWheel() }
+            noteScroll()
+            return false
+        }
+        noteScroll()
+        wheel.push(-event.scrollingDeltaY * scroll.verticalLineScroll, from: clip.bounds.minY,
+                   limit: limit, now: CACurrentMediaTime())
+        if wheelLink == nil {
+            let link = scroll.displayLink(target: self, selector: #selector(scrollFrame(_:)))
+            wheelLink = link
+            link.add(to: .main, forMode: .common)
+        }
+        return true
+    }
+
+    @objc private func scrollFrame(_ link: CADisplayLink) {
+        let clip = scroll.contentView
+        let y = wheel.tick(from: clip.bounds.minY, now: CACurrentMediaTime())
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scroll.reflectScrolledClipView(clip)
+        if wheel.target == nil {
+            link.invalidate()
+            wheelLink = nil
+        }
+    }
+
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, handleWheel(event) { return }
+        if event.type == .leftMouseDown, wheelLink != nil { stopWheel() }
         if event.type == .flagsChanged, didRelease(event.modifierFlags) {
             confirm()
             return

@@ -60,7 +60,7 @@ enum WindowList {
 
     // 限制并发，避免窗口较多时瞬间启动大量截图。取消后不再提交下一张。
     static func thumbnails(_ entries: [WindowEntry], width: Int, concurrency: Int = 4,
-                           deliver: @escaping @MainActor (WindowEntry, CGImage) -> Void) async throws {
+                           deliver: @escaping @MainActor (WindowEntry, CGImage) async -> Void) async throws {
         guard !entries.isEmpty else { return }
         try Task.checkCancellation()
         let content = try await SCShareableContent.excludingDesktopWindows(
@@ -81,6 +81,7 @@ enum WindowList {
             for await (id, image) in group {
                 guard !Task.isCancelled else { group.cancelAll(); break }
                 if let image, let entry = byID[id] { await deliver(entry, image) }
+                guard !Task.isCancelled else { group.cancelAll(); break }
                 if let window = pending.next() { group.addTask { await snapshot(window, width) } }
             }
         }

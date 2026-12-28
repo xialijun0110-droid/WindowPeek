@@ -19,11 +19,10 @@ final class WindowCard: NSView {
     private let icon: NSImage?
     private let number: Int
     private var downOnClose = false
-    private var tracking: NSTrackingArea?
     private var hovering = false
     private let thumbnail = CardImage()
     private var body: CGRect { CGRect(x: 8, y: 7, width: bounds.width - 16, height: bounds.height - 36) }
-    var onHover: (() -> Void)?
+    var onHover: (() -> Bool)?
     var onPick: ((Bool) -> Void)?
     var preview: NSImage? {
         didSet {
@@ -89,6 +88,9 @@ final class WindowCard: NSView {
         labels.autoresizingMask = [.width, .height]
         labels.wantsLayer = true
         addSubview(labels)
+        // inVisibleRect 会跟随裁剪区域变化，无需在每个滚动帧销毁和重新注册。
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect,
+                                      .mouseEnteredAndExited, .mouseMoved], owner: self, userInfo: nil))
         toolTip = entry.name == entry.appName ? entry.appName : entry.appName + " · " + entry.name
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -99,22 +101,16 @@ final class WindowCard: NSView {
     override func accessibilityPerformPress() -> Bool { onPick?(false); return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
-    }
-
     override func mouseMoved(with event: NSEvent) {
-        guard !hovering else { return }
+        guard !hovering, onHover?() == true else { return }
         hovering = true
         labels.needsDisplay = true
-        onHover?()
     }
-    override func mouseExited(with event: NSEvent) { hovering = false; labels.needsDisplay = true }
+    override func mouseExited(with event: NSEvent) {
+        guard hovering else { return }
+        hovering = false
+        labels.needsDisplay = true
+    }
     override func mouseDown(with event: NSEvent) {
         downOnClose = hovering && closeRect.contains(convert(event.locationInWindow, from: nil))
     }
