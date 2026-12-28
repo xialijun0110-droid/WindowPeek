@@ -67,6 +67,7 @@ final class PreviewLoader {
     private var suspended = Set<String>()
     private var presenting = false
     var onSuspend: (() -> Void)?
+    var onResume: (() -> Void)?
 
     init(preferences: Preferences) {
         self.preferences = preferences
@@ -89,6 +90,7 @@ final class PreviewLoader {
                         self.onSuspend?()
                     } else {
                         self.suspended.remove(pause.rawValue)
+                        if self.suspended.isEmpty { self.onResume?() }
                         self.schedule()
                     }
                 }.store(in: &observers)

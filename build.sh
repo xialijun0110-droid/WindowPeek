@@ -66,14 +66,54 @@ ditto "$build/sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" 
 cp "$build/sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/WindowPeek.icns LICENSE "$app/Contents/Resources/"
+helperID="$account.FanHelper"
+helper="$app/Contents/MacOS/FanHelper"
+daemon="Resources/$helperID.plist"
+plutil -lint "$daemon"
+if [[ "$(plutil -extract Label raw "$daemon")" != "$helperID" ||
+      "$(plutil -extract BundleProgram raw "$daemon")" != "Contents/MacOS/FanHelper" ||
+      "$(plutil -extract MachServices raw -expect dictionary "$daemon")" != "$helperID" ||
+      "$(/usr/libexec/PlistBuddy -c "Print :MachServices:$helperID" "$daemon")" != true ]] ||
+   plutil -type RunAtLoad "$daemon" &>/dev/null || plutil -type KeepAlive "$daemon" &>/dev/null; then
+    echo "风扇服务的标识、路径或按需启动配置不正确。" >&2
+    exit 1
+fi
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$build/ModuleCache}"
 for arch in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -O -whole-module-optimization -module-name WindowPeek \
         -target "$arch-apple-macosx14.0" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
         -F "$frameworks" -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
         Sources/WindowPeek/*.swift -o "$build/$arch"
+    xcrun swiftc -swift-version 5 -O -whole-module-optimization -module-name FanHelper \
+        -target "$arch-apple-macosx14.0" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+        -D FAN_HELPER -parse-as-library Sources/WindowPeek/{ThermalReader,FanControlCore,FanIPC}.swift \
+        Helpers/FanHelper.swift -o "$build/FanHelper-$arch"
 done
 lipo -create "$build/arm64" "$build/x86_64" -output "$app/Contents/MacOS/WindowPeek"
+
+# 临时签名仅检查编译，不分发特权服务。独立签名避免继承主程序的库验证例外。
+if [[ "$identity" != "-" ]]; then
+    mkdir -p "$app/Contents/Library/LaunchDaemons"
+    install -m 644 "$daemon" "$app/Contents/Library/LaunchDaemons/"
+    lipo -create "$build/FanHelper-arm64" "$build/FanHelper-x86_64" -output "$helper"
+    if [[ "$localSigning" == 1 ]]; then
+        timestamp=--timestamp=none
+        helperRule="certificate leaf = H\"$pinned\""
+    else
+        timestamp=--timestamp
+        helperRule="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    fi
+    codesign --force "$timestamp" --options runtime --sign "$identity" -i "$helperID" "$helper"
+    codesign --verify --strict --all-architectures -R="identifier \"$helperID\" and $helperRule" "$helper"
+    for arch in arm64 x86_64; do
+        lipo "$helper" -verify_arch "$arch"
+        entitlements="$(codesign -d --arch "$arch" --entitlements - "$helper" 2>/dev/null)"
+        if [[ -n "$entitlements" ]]; then
+            echo "风扇服务不应包含额外的签名授权。" >&2
+            exit 1
+        fi
+    done
+fi
 
 if [[ "$identity" == "-" || "$localSigning" == 1 ]]; then
     # 两种本地签名都没有 Apple Team ID。保留经校验的原厂 Sparkle 签名。

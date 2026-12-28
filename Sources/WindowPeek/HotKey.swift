@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 
 enum HotKeyAction: Int, CaseIterable {
-    case overview, snip, pin
+    case overview, snip, pin, history
 
     func combinations(for shortcut: Shortcut) -> [Shortcut] {
         if self == .overview, !shortcut.modifiers.contains(.shift),
@@ -19,6 +19,7 @@ struct Shortcut: Equatable, Codable {
 
     static let optionTab = Shortcut(keyCode: UInt16(kVK_Tab), modifiers: .option)!
     static let defaultSnip = Shortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.option, .shift])!
+    static let defaultHistory = Shortcut(keyCode: UInt16(kVK_ANSI_V), modifiers: [.command, .shift])!
     static let defaultPin = Shortcut(keyCode: UInt16(kVK_ANSI_V), modifiers: [.option, .shift])!
 
     init?(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
@@ -177,6 +178,13 @@ final class GlobalHotKey {
         for (id, old) in bindings where next[id] == nil { UnregisterEventHotKey(old.ref) }
         bindings = next
         return noErr
+    }
+
+    func unregister(_ action: HotKeyAction) {
+        for (id, binding) in bindings where binding.action == action {
+            UnregisterEventHotKey(binding.ref)
+            bindings[id] = nil
+        }
     }
 
     func unregister() {

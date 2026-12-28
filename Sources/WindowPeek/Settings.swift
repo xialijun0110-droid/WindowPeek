@@ -16,6 +16,7 @@ final class Preferences: ObservableObject {
     @Published var shortcut: Shortcut { didSet { save(shortcut, key: "shortcut") } }
     @Published private var snipShortcut: Shortcut { didSet { save(snipShortcut, key: "snipShortcut") } }
     @Published private var pinShortcut: Shortcut { didSet { save(pinShortcut, key: "pinShortcut") } }
+    @Published private var historyShortcut: Shortcut { didSet { save(historyShortcut, key: "historyShortcut") } }
     @Published var askToQuitLastWindow: Bool {
         didSet { defaults.set(askToQuitLastWindow, forKey: "askToQuitLastWindow") }
     }
@@ -40,6 +41,7 @@ final class Preferences: ObservableObject {
         // WindowPeek 已经在用的快捷键继续读写原键，不因新模块的默认组合而覆盖。
         shortcut = stored("shortcut") ?? .optionTab
         snipShortcut = stored("snipShortcut") ?? .defaultSnip
+        historyShortcut = stored("historyShortcut") ?? .defaultHistory
         pinShortcut = stored("pinShortcut") ?? .defaultPin
         askToQuitLastWindow = defaults.bool(forKey: "askToQuitLastWindow")
         // 旧版只保存了是否松手切换，升级时沿用原来的选择。
@@ -67,6 +69,7 @@ final class Preferences: ObservableObject {
         case .overview: shortcut
         case .snip: snipShortcut
         case .pin: pinShortcut
+        case .history: historyShortcut
         }
     }
 
@@ -75,6 +78,7 @@ final class Preferences: ObservableObject {
         case .overview: shortcut = value
         case .snip: snipShortcut = value
         case .pin: pinShortcut = value
+        case .history: historyShortcut = value
         }
     }
 }
@@ -84,6 +88,8 @@ private enum SettingsPage: String, CaseIterable {
     case shortcuts = "快捷键"
     case windows = "窗口管理"
     case snipping = "截图贴图"
+    case history = "剪贴板"
+    case thermal = "风扇与温度"
     case excluded = "排除应用"
     case about = "关于林夕"
 
@@ -93,6 +99,8 @@ private enum SettingsPage: String, CaseIterable {
         case .shortcuts: "keyboard"
         case .windows: "rectangle.on.rectangle"
         case .snipping: "viewfinder"
+        case .history: "doc.on.clipboard"
+        case .thermal: "fanblades.fill"
         case .excluded: "eye.slash"
         case .about: "info.circle"
         }
@@ -108,6 +116,9 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
     private let preview: () -> Void
     private let capture: () -> Void
     private let pin: () -> Void
+    fileprivate let history: ClipHistory
+    fileprivate let thermal: ThermalMonitor
+    private let openHistory: () -> Void
     private var window: NSWindow?
     private var keyMonitor: Any?
 
@@ -122,7 +133,8 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
     init(
         preferences: Preferences, updater: SPUUpdater,
         changeShortcut: @escaping (HotKeyAction, Shortcut) -> String?,
-        preview: @escaping () -> Void, capture: @escaping () -> Void, pin: @escaping () -> Void
+        preview: @escaping () -> Void, capture: @escaping () -> Void, pin: @escaping () -> Void,
+        history: ClipHistory, thermal: ThermalMonitor, showHistory: @escaping () -> Void
     ) {
         self.preferences = preferences
         self.updater = updater
@@ -130,12 +142,18 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         self.preview = preview
         self.capture = capture
         self.pin = pin
+        self.history = history
+        self.thermal = thermal
+        self.openHistory = showHistory
         super.init()
         // Sparkle 负责持久化和重排检查时间，界面只观察真实开关状态。
         updateObservation = updater.observe(\.automaticallyChecksForUpdates, options: .prior) { [weak self] _, change in
             if change.isPrior { self?.objectWillChange.send() }
         }
     }
+
+    func showHistory() { select(.history); show() }
+    func showThermal() { select(.thermal); show() }
 
     func show() {
         if window == nil {
@@ -193,6 +211,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         case .overview: preview()
         case .snip: capture()
         case .pin: pin()
+        case .history: openHistory()
         }
     }
 
@@ -278,7 +297,9 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         message = changeShortcut(action, value)
     }
 
-    fileprivate func addApplications() {
+    fileprivate func addApplications() { chooseApplications(forHistory: false) }
+
+    fileprivate func chooseApplications(forHistory: Bool) {
         guard let window else { return }
         let panel = NSOpenPanel()
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
@@ -287,7 +308,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         panel.prompt = "排除"
         panel.beginSheetModal(for: window) { [weak self] result in
             guard result == .OK, let self else { return }
-            var identifiers = self.preferences.excluded
+            var identifiers = forHistory ? self.history.excluded : self.preferences.excluded
             self.message = nil
             for url in panel.urls {
                 guard let identifier = Bundle(url: url)?.bundleIdentifier else {
@@ -297,7 +318,8 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
                 guard identifier != Bundle.main.bundleIdentifier else { continue }
                 if !identifiers.contains(identifier) { identifiers.append(identifier) }
             }
-            self.preferences.excluded = identifiers
+            if forHistory { self.history.excluded = identifiers }
+            else { self.preferences.excluded = identifiers }
         }
     }
 }
@@ -350,6 +372,8 @@ private struct SettingsView: View {
                 .padding(.top, 15).padding(.bottom, 3).padding(.leading, 10)
             navigation(.windows, .blue)
             navigation(.snipping, .teal)
+            navigation(.history, .purple)
+            navigation(.thermal, .cyan)
             navigation(.excluded, .orange)
             Spacer(minLength: 12)
             navigation(.about, .gray)
@@ -501,6 +525,12 @@ private struct SettingsDetail: View {
                         case .shortcuts: shortcuts
                         case .windows: windowManagement
                         case .snipping: snipping
+                        case .history:
+                            ClipboardSettings(history: controller.history, show: { controller.run(.history) },
+                                              add: { controller.chooseApplications(forHistory: true) }) {
+                                shortcutRow(.history, original: .defaultHistory, compact: true)
+                            }
+                        case .thermal: ThermalSettings(monitor: controller.thermal)
                         case .excluded: SettingsExclusions(preferences: preferences, onAdd: controller.addApplications)
                         case .about: about
                         }
@@ -681,12 +711,14 @@ private struct SettingsDetail: View {
             (title, detail, symbol, color) = ("窗口管理", "查看、搜索与切换窗口", "rectangle.on.rectangle", .blue)
         case .snip:
             (title, detail, symbol, color) = ("截图", "框选区域或截取整个窗口", "viewfinder", .teal)
+        case .history:
+            (title, detail, symbol, color) = ("剪贴板历史", "开启记录后生效，可搜索并粘贴历史内容", "doc.on.clipboard", .purple)
         case .pin:
             (title, detail, symbol, color) = ("从剪贴板贴图", "截图时直接贴出选区，平时贴出图片或文字", "pin.fill", .orange)
         }
         return HStack(spacing: 10) {
             if compact {
-                Text(action == .overview ? "全局快捷键" : title)
+                Text(action == .overview || action == .history ? "全局快捷键" : title)
             } else {
                 description(title, detail: detail, icon: symbol, color: color)
             }
@@ -735,7 +767,7 @@ private struct SettingsDetail: View {
 
     private var shortcuts: some View {
         let action = controller.recording ?? interaction.previewAction
-        let color: Color = action == .overview ? .blue : (action == .snip ? .teal : .orange)
+        let color: Color = action == .overview ? .blue : (action == .snip ? .teal : (action == .history ? .purple : .orange))
         return VStack(alignment: .leading, spacing: 12) {
             group("全局快捷键") {
                 shortcutRow(.overview, original: .optionTab)
@@ -743,6 +775,8 @@ private struct SettingsDetail: View {
                 shortcutRow(.snip, original: .defaultSnip)
                 Divider()
                 shortcutRow(.pin, original: .defaultPin)
+                Divider()
+                shortcutRow(.history, original: .defaultHistory)
             }
             hint("点按组合键即可更改，按 Esc 取消。组合键需包含 ⌘、⌥ 或 ⌃。")
             SettingsKeyboard(shortcut: preferences.shortcut(for: action), tint: color)
