@@ -20,6 +20,18 @@ if [[ -e "$out/$name" || -e "$out/appcast.xml" ]]; then
     exit 1
 fi
 identity="${CODE_SIGN_IDENTITY:--}"
+localSigning="${WINDOWPEEK_LOCAL_SIGNING:-0}"
+if [[ "$localSigning" == 1 ]]; then
+    pinned="$(cat Resources/SigningIdentity.txt)"
+    identity="${CODE_SIGN_IDENTITY:-$pinned}"
+    if [[ ! "$pinned" =~ ^[0-9A-F]{40}$ || "$identity" != "$pinned" || -n "${NOTARY_PROFILE:-}" ]]; then
+        echo "固定签名证书不匹配或指定了不兼容的公证配置。" >&2
+        exit 1
+    fi
+elif [[ "$localSigning" != 0 || ( "${SIGN_UPDATES:-0}" == 1 && "$identity" == "-" ) ]]; then
+    echo "更新包必须使用固定证书或 Developer ID 签名。" >&2
+    exit 1
+fi
 if [[ -n "${NOTARY_PROFILE:-}" && "$identity" == "-" ]]; then
     echo "公证需要 Developer ID Application 签名，请设置 CODE_SIGN_IDENTITY。" >&2
     exit 1
@@ -63,9 +75,12 @@ for arch in arm64 x86_64; do
 done
 lipo -create "$build/arm64" "$build/x86_64" -output "$app/Contents/MacOS/WindowPeek"
 
-if [[ "$identity" == "-" ]]; then
-    # 本地签名没有 Team ID，仅本地构建需显式允许加载已校验的 Sparkle 框架。
-    codesign --force --options runtime --sign - --entitlements Resources/LocalBuild.entitlements "$app"
+if [[ "$identity" == "-" || "$localSigning" == 1 ]]; then
+    # 两种本地签名都没有 Apple Team ID。保留经校验的原厂 Sparkle 签名。
+    codesign --force --options runtime --timestamp=none --sign "$identity" --entitlements Resources/LocalBuild.entitlements "$app"
+    if [[ "$localSigning" == 1 ]]; then
+        codesign --verify --strict --all-architectures -R="identifier \"$account\" and certificate leaf = H\"$pinned\"" "$app"
+    fi
 else
     nested="$fw/Versions/B"
     for part in "$nested"/XPCServices/*.xpc "$nested/Autoupdate" "$nested/Updater.app" "$fw" "$app"; do
@@ -75,7 +90,7 @@ fi
 codesign --verify --strict --deep --all-architectures "$app"
 ln -s /Applications "$build/Install/Applications"
 hdiutil create -volname WindowPeek -srcfolder "$build/Install" -format UDZO -fs HFS+ "$dmg"
-if [[ "$identity" != "-" ]]; then
+if [[ "$identity" != "-" && "$localSigning" == 0 ]]; then
     codesign --timestamp --sign "$identity" -i "$account.dmg" "$dmg"
     if [[ -n "${NOTARY_PROFILE:-}" ]]; then
         xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait

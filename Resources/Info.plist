@@ -15,7 +15,7 @@
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>© 2026 XIA (xialijun0110-droid) · 仅限非商业用途</string>
-  <key>NSScreenCaptureUsageDescription</key><string>在窗口总览中显示各窗口的缩略图。仅在本机内存处理，关闭总览后释放。</string>
+  <key>NSScreenCaptureUsageDescription</key><string>用于显示窗口缩略图。默认在后台提前加载，仅在本机内存短暂保留，可在「窗口预览」中关闭。</string>
   <key>NSAccessibilityUsageDescription</key><string>定位并切换到你选中的窗口，或在你点击关闭按钮时关闭该窗口。</string>
   <key>SUFeedURL</key><string>https://github.com/xialijun0110-droid/WindowPeek/releases/latest/download/appcast.xml</string>
   <key>SUPublicEDKey</key><string>bUxccEp89is4KXBvR2bMtHswUTPRylYIRj5aCBKR43M=</string>

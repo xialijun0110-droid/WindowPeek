@@ -20,6 +20,7 @@ FEED = URL + "/releases/latest/download/appcast.xml"
 MIRROR_REF = "refs/heads/updates"
 MIRROR_MARKER = ".windowpeek-mirror"
 PLIST = "Resources/Info.plist"
+SIGNING_IDENTITY = "Resources/SigningIdentity.txt"
 START, END = "<!-- release:start -->", "<!-- release:end -->"
 ARCHS = ("arm64", "x86_64")
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
@@ -95,7 +96,28 @@ def requirement(hashes):
     return " or ".join(f'cdhash H"{h}"' for h in hashes)
 
 
-def inspect_dmg(dmg, info, mount):
+def signing_fingerprint(text):
+    require(re.fullmatch(r"[0-9A-F]{40}\n?", text), f"{SIGNING_IDENTITY} 需要一行 40 位大写证书指纹")
+    return text.rstrip("\n")
+
+
+def configure_signing(source, env, dry_run):
+    if dry_run:
+        env.update(SIGN_UPDATES="0", CODE_SIGN_IDENTITY="-", WINDOWPEEK_LOCAL_SIGNING="0", NOTARY_PROFILE="")
+        return None
+    path = source / SIGNING_IDENTITY
+    require(path.is_file() and not path.is_symlink(), f"正式发布必须提交 {SIGNING_IDENTITY}")
+    fingerprint = signing_fingerprint(path.read_text())
+    require(env.get("CODE_SIGN_IDENTITY", fingerprint) == fingerprint,
+            "CODE_SIGN_IDENTITY 必须与仓库中的证书指纹一致，禁止临时签名或更换证书")
+    mode = env.get("WINDOWPEEK_LOCAL_SIGNING", "0" if env.get("NOTARY_PROFILE") else "1")
+    require(mode in ("0", "1") and not (mode == "1" and env.get("NOTARY_PROFILE")),
+            "自签模式不支持 Apple 公证，Developer ID 模式请设置 WINDOWPEEK_LOCAL_SIGNING=0")
+    env.update(SIGN_UPDATES="1", CODE_SIGN_IDENTITY=fingerprint, WINDOWPEEK_LOCAL_SIGNING=mode)
+    return fingerprint
+
+
+def inspect_dmg(dmg, info, mount, fingerprint, local_signing=True):
     # 从将要上传的实际 DMG 读取签名，不依赖构建目录中的散装应用。
     run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
     try:
@@ -104,14 +126,29 @@ def inspect_dmg(dmg, info, mount):
         require(plistlib.loads((app / "Contents/Info.plist").read_bytes()) == info, "应用版本或配置不一致")
         require(set(output("lipo", "-archs", app / "Contents/MacOS/WindowPeek").split()) == set(ARCHS),
                 "需要同时包含 Apple 芯片和 Intel 架构")
+        identity_rule = None
+        if fingerprint is not None:
+            identifier = info["CFBundleIdentifier"]
+            require(re.fullmatch(r"[A-Za-z0-9.-]+", identifier), "应用标识无效")
+            pin = signing_fingerprint(fingerprint).lower()
+            identity_rule = f'identifier "{identifier}" and certificate leaf = H"{pin}"'
+            if not local_signing:
+                identity_rule += " and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
         hashes = []
         for arch in ARCHS:
-            details = output("/usr/bin/codesign", "-d", "--verbose=4", "--arch", arch, app,
+            details = output("/usr/bin/codesign", "-d", "-r-", "--verbose=4", "--arch", arch, app,
                              stderr=subprocess.STDOUT)
+            if identity_rule and local_signing:
+                # 系统记录的是应用自己的指定要求。即使证书没换，额外绑定 CDHash 也会丢失授权。
+                designated = re.findall(r"^(?:# )?designated => (.+)$", details, re.M)
+                require(designated == [identity_rule], f"{arch} 指定要求与固定签名身份不一致，停止发布")
             match = re.search(r"^CDHash=(\w+)$", details, re.M)
             require(match, f"无法读取 {arch} 签名")
             hashes.append(match[1])
         rule = requirement(hashes)
+        if identity_rule:
+            # CDHash 仅用于校验这一版的安装包，不写入应用的指定要求。
+            rule = f"({rule}) and {identity_rule}"
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", "-R=" + rule, app)
         return rule
     finally:
@@ -135,7 +172,7 @@ def mirror_version(data):
     return version, int(build)
 
 
-def installation(version, rule, identity, notarized):
+def installation(version, rule, identity, notarized, local_signing=False):
     link = download_url(version)
     text = f"""**[下载 WindowPeek {version}]({link})** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256]({URL}/releases/tag/v{version})
 
@@ -146,11 +183,17 @@ def installation(version, rule, identity, notarized):
 3. 在 WindowPeek 设置中按需开启「屏幕录制」以显示缩略图，开启「辅助功能」以切换到指定窗口。若权限未生效，退出并重新打开应用。"""
     if notarized:
         return text
+    if local_signing:
+        text += ("\n\n从 1.1.3 或更早版本升级时，macOS 可能需要重新授权。若系统开关已打开但应用仍显示"
+                 "「去开启」，请先退出 WindowPeek，在「隐私与安全性」中移除相应权限下的 WindowPeek 旧记录，"
+                 "再添加「应用程序」里的新版并按需开启。")
     command = ('(app=/Applications/WindowPeek.app; [ ! -L "$app" ] && /usr/bin/codesign --verify '
                f'--deep --strict --all-architectures -R={shlex.quote(rule)} "$app" && '
                '/usr/bin/xattr -drs com.apple.quarantine "$app")')
     template = Path(__file__).with_name("first-open.md.in").read_text()
     signing = "使用本地签名，尚未获得 Apple Developer ID 签名和公证" if identity == "-" else "尚未经过 Apple 公证"
+    if local_signing:
+        signing = "使用固定的自签名证书，尚未获得 Apple Developer ID 签名和公证"
     first_open = template.format(version=version, url=URL, command=command, signing=signing).strip()
     require(first_open.count(command) == 1, "首次打开说明必须包含唯一的校验命令")
     return text + "\n\n" + first_open
@@ -202,7 +245,7 @@ class GitHub:
                       "--jq", ".[] | [.id,.tag_name] | @tsv")
         return [int(i) for i, name in (row.split("\t", 1) for row in rows.splitlines()) if name == tag]
 
-    def preflight(self, tag, previous, base, info):
+    def preflight(self, tag, previous, base, info, fingerprint):
         refs = self.refs(tag)
         require("refs/heads/main" in refs and "refs/tags/" + tag not in refs and not self.releases(tag),
                 "远端缺少 main，或该版本已存在标签、草稿或 Release")
@@ -214,6 +257,13 @@ class GitHub:
         require(int(old["CFBundleVersion"]) < int(info["CFBundleVersion"]), "构建号必须高于上一正式版")
         for key in ("CFBundleIdentifier", "SUPublicEDKey", "SUFeedURL"):
             require(old[key] == info[key], f"{key} 已变更，请先核对升级兼容性")
+        # 仅允许从最后一个临时签名版本首次迁移。此后缺失、读取失败或变更都必须停止。
+        require(old["CFBundleShortVersionString"] == previous and version_tuple(previous) >= (1, 1, 3),
+                "上一正式版标签与实际版本不匹配或不支持迁移")
+        if previous != "1.1.3":
+            previous_pin = self.api(f"contents/{SIGNING_IDENTITY}?ref=v{previous}")
+            pin = signing_fingerprint(base64.b64decode(previous_pin["content"]).decode())
+            require(pin == fingerprint, "代码签名证书与上一正式版不一致，停止发布以保护已授权的权限")
         return refs
 
     def check_release(self, release, release_id, tag, notes, files, draft):
@@ -369,13 +419,12 @@ def release(args):
             notes = (args.notes_file.read_text().strip() if args.notes_file else
                      f"[查看自 {previous} 以来的代码变更]({URL}/compare/v{previous}...{tag})")
             require(notes, "更新说明为空")
+            env = dict(os.environ)
+            fingerprint = configure_signing(source, env, args.dry_run)
             if not args.dry_run:
                 github = GitHub()
-                refs = github.preflight(tag, previous, base, info)
+                refs = github.preflight(tag, previous, base, info, fingerprint)
 
-            env = dict(os.environ, SIGN_UPDATES="1")
-            if args.dry_run:
-                env.update(SIGN_UPDATES="0", CODE_SIGN_IDENTITY="-", NOTARY_PROFILE="")
             if env.get("SPARKLE_ARCHIVE"):
                 env["SPARKLE_ARCHIVE"] = str(Path(env["SPARKLE_ARCHIVE"]).resolve())
             print(f"构建 {tag}，构建号 {info['CFBundleVersion']}…", flush=True)
@@ -384,10 +433,11 @@ def release(args):
             feed = artifacts / "appcast.xml"
             if not args.dry_run:
                 check_feed(feed, info, dmg, download_url(args.version))
-            rule = inspect_dmg(dmg, info, Path(tmp) / "mounted")
+            local_signing = env["WINDOWPEEK_LOCAL_SIGNING"] == "1"
+            rule = inspect_dmg(dmg, info, Path(tmp) / "mounted", fingerprint, local_signing)
             # build.sh 已在公证流程末尾验证 stapler 票据，失败时不会导出 DMG。
-            block = installation(args.version, rule, env.get("CODE_SIGN_IDENTITY") or "-",
-                                 bool(env.get("NOTARY_PROFILE")))
+            block = installation(args.version, rule, env["CODE_SIGN_IDENTITY"],
+                                 bool(env.get("NOTARY_PROFILE")), local_signing)
             readme = source / "README.md"
             readme.write_text(replace_installation(readme.read_text(), block))
             digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
@@ -396,7 +446,7 @@ def release(args):
                             f"限非商业使用。修改和再分发须保留版权及[许可声明]({URL}/blob/{tag}/LICENSE)。"
                             "Sparkle 适用其随附许可证。\n")
             if args.dry_run:
-                print("以下为本机预演，未签署 Sparkle 更新，未推送或发布。预演校验值不可用于正式包。")
+                print("以下为临时签名预演，未校验正式证书、签署 Sparkle 更新或推送发布。预演校验值不可用于正式包。")
                 print(body.read_text())
                 return
             github.publish(source, base, refs, tag, body, {dmg.name: dmg, feed.name: feed})

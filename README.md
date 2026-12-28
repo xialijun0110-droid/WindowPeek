@@ -4,6 +4,10 @@
 
 要换快捷键，点击菜单栏的 WindowPeek 图标，选择「设置 → 通用 → 全局快捷键」，点「自定义…」后按下新的组合键。设置会自动保存。需要松手就切换时，在「切换方式」中选「按住选择，松开切换」。
 
+获得录屏权限后，WindowPeek 默认在后台提前加载缩略图。打开总览时先显示最近的预览，再补充新窗口并刷新旧画面。刚启动、刚解锁或新打开的窗口可能短暂显示图标。受保护或无法截图的窗口会保留图标。
+
+缩略图只保存在本机内存中，后台缓存最多 64 张、48 MiB。锁屏、切换用户或关闭「设置 → 窗口预览 → 提前加载窗口预览」时会清空缓存。关闭后仅在打开总览时抓取。排除的应用不会参与预加载。
+
 <!-- release:start -->
 **[下载 WindowPeek 1.1.3](https://github.com/xialijun0110-droid/WindowPeek/releases/download/v1.1.3/WindowPeek-1.1.3.dmg)** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v1.1.3)
 
@@ -46,7 +50,9 @@ WindowPeek 1.1.3 使用本地签名，尚未获得 Apple Developer ID 签名和�
 
 ## 维护者发布
 
-在 Mac 上安装 Xcode 命令行工具和 GitHub CLI，用 `gh auth login` 登录有发布权限的账号。正式发布需要钥匙串里与应用公钥配对的 Sparkle 私钥。若使用 Developer ID 签名和公证，请同时配置 `CODE_SIGN_IDENTITY` 和 `NOTARY_PROFILE`。
+在 Mac 上安装 Xcode 命令行工具和 GitHub CLI，用 `gh auth login` 登录有发布权限的账号。正式发布需要钥匙串里与应用公钥配对的 Sparkle 私钥，以及与 `Resources/SigningIdentity.txt` 中公开指纹匹配的代码签名证书和私钥。请妥善保管两份密钥，不要提交私钥。临时签名仅用于本地开发和预演。
+
+从 1.1.4 起，正式发布默认使用固定的自签名证书。脚本会对照上一正式版标签中的证书指纹，检查实际安装包两种架构的签名和身份要求。更换证书时需要另行规划迁移及重新授权。使用已固定的 Apple Developer ID 证书时，设置 `WINDOWPEEK_LOCAL_SIGNING=0` 和 `NOTARY_PROFILE` 以启用签名与公证。
 
 在干净的 `main` 分支运行，示例版本号请换成下一正式版。
 

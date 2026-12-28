@@ -5,6 +5,7 @@ import Sparkle
 @MainActor
 final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
+    private lazy var previews = PreviewLoader(preferences: preferences)
     private let hotKey = GlobalHotKey()
     private var statusItem: NSStatusItem!
     private let browse = NSMenuItem()
@@ -32,6 +33,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        previews.onSuspend = { [weak self] in self?.panel?.dismiss() }
+        previews.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: "WindowPeek")
             ?? NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "WindowPeek")
@@ -136,12 +139,14 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         toast?.orderOut(nil)
         panel?.dismiss()
         let label = registered ? preferences.shortcut.label + "  切换" : "Tab  切换"
-        let overview = Overview(preferences: preferences, screen: screen, triggerLabel: label)
+        previews.begin()
+        let overview = Overview(preferences: preferences, screen: screen, triggerLabel: label, previews: previews)
         panel = overview
         overview.onSettings = { [weak self] in self?.showSettings() }
         overview.onDismiss = { [weak self] entry, close in
             guard let self else { return }
             self.panel = nil
+            self.previews.end()
             guard let entry else { return }
             let done: (String?) -> Void = { [weak self] message in
                 if let message { self?.notice(message, screen: screen) }

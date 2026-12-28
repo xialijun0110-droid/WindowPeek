@@ -51,6 +51,7 @@ private final class FrostedPanel: NSView {
 final class Overview: NSPanel, NSTextFieldDelegate {
     override var canBecomeKey: Bool { true }
     private let preferences: Preferences
+    private let previews: PreviewLoader
     private let space: NSRect
     private let container: NSView
     private let canvas = Canvas()
@@ -84,8 +85,9 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     var onDismiss: ((WindowEntry?, Bool) -> Void)?
     var onSettings: (() -> Void)?
 
-    init(preferences: Preferences, screen: NSScreen, triggerLabel: String) {
+    init(preferences: Preferences, screen: NSScreen, triggerLabel: String, previews: PreviewLoader) {
         self.preferences = preferences
+        self.previews = previews
         self.triggerLabel = triggerLabel
         space = screen.visibleFrame
         container = FrostedPanel(opacity: preferences.opacity, blur: preferences.blur)
@@ -152,6 +154,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     }
 
     func present(reverse: Bool, fromShortcut: Bool) {
+        let started = CACurrentMediaTime()
         let hold = fromShortcut && preferences.holdToSwitch
         step = reverse ? -1 : (hold ? 1 : 0)
         if hold {
@@ -173,13 +176,21 @@ final class Overview: NSPanel, NSTextFieldDelegate {
                 guard let self, !Task.isCancelled else { return }
                 if self.didRelease(NSEvent.modifierFlags) { self.pendingReturn = true }
                 let capture = !self.pendingReturn && CGPreflightScreenCaptureAccess()
+                if !self.pendingReturn {
+                    self.shots = self.previews.initialImages(items, allowed: capture)
+                }
                 self.display(items, capture: capture)
                 guard capture, !items.isEmpty, !self.finished, let grid = self.grid else { return }
+                let elapsed = Int((CACurrentMediaTime() - started) * 1_000)
+                PreviewLoader.log.info("Initial previews \(self.shots.count, privacy: .public)/\(items.count, privacy: .public) in \(elapsed, privacy: .public) ms")
                 let order = grid.previewOrder(selected: self.current, visible: self.canvas.visibleRect)
                 let pixels = Int(ceil(grid.cell.width * self.backingScaleFactor))
-                try await WindowList.thumbnails(order.map { items[$0] }, width: pixels) { [weak self] id, image in
-                    guard let self, !self.finished else { return }
-                    self.setPreview(id, NSImage(cgImage: image, size: .zero))
+                let refresh = self.previews.refreshOrder(order.map { items[$0] })
+                try await WindowList.thumbnails(refresh, width: pixels) { [weak self] entry, image in
+                    guard let self, !self.finished, !Task.isCancelled else { return }
+                    let preview = NSImage(cgImage: image, size: .zero)
+                    self.previews.remember(preview, bitmap: image, for: entry)
+                    self.setPreview(entry.id, preview)
                 }
             } catch {
                 guard let self, !Task.isCancelled, !self.finished else { return }

@@ -20,6 +20,7 @@ class ReleaseTests(unittest.TestCase):
         self.info = plistlib.loads(self.original)
         self.version = self.info["CFBundleShortVersionString"]
         self.rule = r.requirement(["a" * 40, "b" * 40])
+        self.pin = "ABCDEF0123" * 4
 
     def test_version_changes_preserve_update_settings(self):
         major, minor, patch_number = r.version_tuple(self.version)
@@ -52,6 +53,57 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("quarantine", signed)
         self.assertNotIn("无法验证", signed)
         self.assertNotIn("2.3.4", r.replace_installation(generated, signed))
+        local = r.installation("2.3.5", self.rule, self.pin, False, local_signing=True)
+        self.assertIn("固定的自签名证书", local)
+        self.assertIn("重新授权", local)
+        self.assertIn(self.rule, local)
+
+    def test_release_requires_pinned_identity_and_rejects_downgrade(self):
+        path = self.directory / r.SIGNING_IDENTITY
+        path.parent.mkdir()
+        with self.assertRaises(ValueError):
+            r.configure_signing(self.directory, {}, False)
+        for bad in ("", "-", self.pin.lower(), self.pin[:-1], self.pin + "\n" + self.pin):
+            path.write_text(bad)
+            with self.assertRaises(ValueError):
+                r.configure_signing(self.directory, {}, False)
+        path.write_text(self.pin + "\n")
+        for env in ({"CODE_SIGN_IDENTITY": "-"}, {"CODE_SIGN_IDENTITY": "B" * 40},
+                    {"WINDOWPEEK_LOCAL_SIGNING": "1", "NOTARY_PROFILE": "profile"}):
+            with self.assertRaises(ValueError):
+                r.configure_signing(self.directory, env, False)
+        local = {}
+        self.assertEqual(r.configure_signing(self.directory, local, False), self.pin)
+        self.assertEqual(local, {"CODE_SIGN_IDENTITY": self.pin, "SIGN_UPDATES": "1",
+                                 "WINDOWPEEK_LOCAL_SIGNING": "1"})
+        dev = {"NOTARY_PROFILE": "profile"}
+        self.assertEqual(r.configure_signing(self.directory, dev, False), self.pin)
+        self.assertEqual(dev["WINDOWPEEK_LOCAL_SIGNING"], "0")
+        self.assertIsNone(r.configure_signing(self.directory, dev, True))
+        self.assertEqual(dev, {"NOTARY_PROFILE": "", "CODE_SIGN_IDENTITY": "-",
+                               "SIGN_UPDATES": "0", "WINDOWPEEK_LOCAL_SIGNING": "0"})
+
+    def test_verify_mounted_app_requires_both_architectures_and_pinned_certificate(self):
+        mount = self.directory / "mounted"
+        app = mount / "WindowPeek.app"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(self.original)
+        required = f'identifier "{self.info["CFBundleIdentifier"]}" and certificate leaf = H"{self.pin.lower()}"'
+        arm, intel = [f"CDHash={value * 40}\ndesignated => {required}" for value in ("a", "b")]
+        for local in (True, False):
+            with patch.object(r, "output", side_effect=["arm64 x86_64", arm, intel]), patch.object(r, "run") as run:
+                rule = r.inspect_dmg("test.dmg", self.info, mount, self.pin, local)
+                self.assertIn("(" + self.rule + ") and " + required, rule)
+                self.assertEqual("anchor apple generic" in rule, not local)
+                run.assert_any_call("/usr/bin/codesign", "--verify", "--deep", "--strict",
+                                    "--all-architectures", "-R=" + rule, app)
+                run.assert_called_with("hdiutil", "detach", mount)
+        for bad in (intel.splitlines()[0], intel + ' and cdhash H"' + 'b' * 40 + '"',
+                    intel.replace(self.pin.lower(), "1" * 40), intel.replace("WindowPeek", "OtherApp")):
+            with patch.object(r, "output", side_effect=["arm64 x86_64", arm, bad]), patch.object(r, "run") as run:
+                with self.assertRaisesRegex(ValueError, "x86_64 指定要求"):
+                    r.inspect_dmg("test.dmg", self.info, mount, self.pin)
+                run.assert_called_with("hdiutil", "detach", mount)
 
     def test_incomplete_inputs_stop_document_generation(self):
         for hashes in (["a" * 40], ["a" * 40] * 2, ["invalid", "b" * 40]):
@@ -95,14 +147,42 @@ class ReleaseTests(unittest.TestCase):
         client = r.GitHub.__new__(r.GitHub)
         client.refs = lambda tag: {"refs/heads/main": "HEAD"}
         client.releases = lambda tag: []
-        client.api = lambda path: ({"tag_name": "v" + self.version} if path == "releases/latest"
-                                   else {"content": r.base64.b64encode(self.original)})
+        versions = {"releases/latest": {"tag_name": "v" + self.version},
+                    f"contents/{r.PLIST}?ref=v{self.version}": {"content": r.base64.b64encode(self.original)},
+                    f"contents/{r.SIGNING_IDENTITY}?ref=v{self.version}": {"content": r.base64.b64encode(self.pin.encode())}}
+        client.api = versions.__getitem__
         new_info = dict(self.info, CFBundleVersion=str(int(self.info["CFBundleVersion"]) + 1))
         with patch.object(r, "run"):
-            client.preflight("v9.0.0", self.version, "HEAD", new_info)
+            client.preflight("v9.0.0", self.version, "HEAD", new_info, self.pin)
             for bad in (self.info, dict(new_info, SUPublicEDKey="changed"), dict(new_info, SUFeedURL="other")):
                 with self.assertRaises(ValueError):
-                    client.preflight("v9.0.0", self.version, "HEAD", bad)
+                    client.preflight("v9.0.0", self.version, "HEAD", bad, self.pin)
+
+    def test_only_legacy_113_can_migrate_without_a_previous_pin(self):
+        client = r.GitHub.__new__(r.GitHub)
+        client.refs = lambda tag: {"refs/heads/main": "HEAD"}
+        client.releases = lambda tag: []
+        new_info = dict(self.info, CFBundleVersion=str(int(self.info["CFBundleVersion"]) + 1))
+        with patch.object(r, "run"):
+            for previous in ("1.1.2", "1.1.3", "1.1.4"):
+                old = plistlib.dumps(dict(self.info, CFBundleShortVersionString=previous))
+                responses = {"releases/latest": {"tag_name": "v" + previous},
+                             f"contents/{r.PLIST}?ref=v{previous}": {"content": r.base64.b64encode(old)}}
+                client.api = responses.__getitem__
+                args = ("v1.2.0", previous, "HEAD", new_info, self.pin)
+                if previous == "1.1.3":
+                    client.preflight(*args)
+                elif previous == "1.1.2":
+                    with self.assertRaises(ValueError):
+                        client.preflight(*args)
+                else:
+                    with self.assertRaises(KeyError):
+                        client.preflight(*args)
+                    responses[f"contents/{r.SIGNING_IDENTITY}?ref=v{previous}"] = {
+                        "content": r.base64.b64encode((self.pin + "\n").encode())}
+                    client.preflight(*args)
+                    with self.assertRaisesRegex(ValueError, "签名证书"):
+                        client.preflight(*args[:-1], "B" * 40)
 
     def test_download_retry_preserves_raw_bytes(self):
         error = r.subprocess.CalledProcessError(1, "gh")

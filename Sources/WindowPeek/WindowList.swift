@@ -59,26 +59,28 @@ enum WindowList {
     }
 
     // 限制并发，避免窗口较多时瞬间启动大量截图。取消后不再提交下一张。
-    static func thumbnails(_ entries: [WindowEntry], width: Int,
-                           deliver: @escaping @MainActor (CGWindowID, CGImage) -> Void) async throws {
+    static func thumbnails(_ entries: [WindowEntry], width: Int, concurrency: Int = 4,
+                           deliver: @escaping @MainActor (WindowEntry, CGImage) -> Void) async throws {
+        guard !entries.isEmpty else { return }
         try Task.checkCancellation()
         let content = try await SCShareableContent.excludingDesktopWindows(
             true, onScreenWindowsOnly: entries.allSatisfy { $0.onScreen }
         )
         try Task.checkCancellation()
         let windows = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var pending = entries.compactMap { item -> SCWindow? in
             guard let window = windows[item.id], window.owningApplication?.processID == item.pid else { return nil }
             return window
         }.makeIterator()
         await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
-            for _ in 0..<4 {
+            for _ in 0..<concurrency {
                 guard let window = pending.next() else { break }
                 group.addTask { await snapshot(window, width) }
             }
             for await (id, image) in group {
                 guard !Task.isCancelled else { group.cancelAll(); break }
-                if let image { await deliver(id, image) }
+                if let image, let entry = byID[id] { await deliver(entry, image) }
                 if let window = pending.next() { group.addTask { await snapshot(window, width) } }
             }
         }

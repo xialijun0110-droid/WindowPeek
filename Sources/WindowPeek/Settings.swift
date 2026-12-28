@@ -24,12 +24,14 @@ final class Preferences: ObservableObject {
     @Published var opacity: Double { didSet { defaults.set(opacity, forKey: "opacity") } }
     @Published var blur: Bool { didSet { defaults.set(blur, forKey: "blur") } }
     @Published var includeOffscreen: Bool { didSet { defaults.set(includeOffscreen, forKey: "includeOffscreen") } }
+    @Published var preloadPreviews: Bool { didSet { defaults.set(preloadPreviews, forKey: "preloadPreviews") } }
     @Published var excluded: [String] { didSet { defaults.set(excluded, forKey: "excluded") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
-            "thumbnailWidth": 248.0, "opacity": 0.55, "blur": true, "includeOffscreen": true
+            "thumbnailWidth": 248.0, "opacity": 0.55, "blur": true, "includeOffscreen": true,
+            "preloadPreviews": true
         ])
         shortcut = defaults.data(forKey: "shortcut").flatMap {
             try? JSONDecoder().decode(Shortcut.self, from: $0)
@@ -40,6 +42,7 @@ final class Preferences: ObservableObject {
         opacity = min(1, max(0.1, defaults.double(forKey: "opacity")))
         blur = defaults.bool(forKey: "blur")
         includeOffscreen = defaults.bool(forKey: "includeOffscreen")
+        preloadPreviews = defaults.bool(forKey: "preloadPreviews")
         excluded = defaults.stringArray(forKey: "excluded") ?? []
     }
 }
@@ -271,9 +274,11 @@ private struct SettingsView: View {
         } header: {
             Text("系统权限")
         } footer: {
-            Text(controller.screenAllowed
-                ? "预览图只在本机内存中处理。"
-                : "未开启屏幕录制时仅显示图标和可用标题。授权后如未生效，请退出并重新打开 WindowPeek。")
+            if !controller.screenAllowed || !controller.accessibilityAllowed {
+                Text("如果系统开关已开，请退出 WindowPeek，在「隐私与安全性」中移除失效的条目，再添加「应用程序」中的 WindowPeek 并重新打开。")
+            } else {
+                Text("预览图只在本机内存中处理。")
+            }
         }
 
         Section("切换窗口") {
@@ -332,6 +337,11 @@ private struct SettingsView: View {
     }
 
     @ViewBuilder private var appearance: some View {
+        Section {
+            Toggle("提前加载窗口预览", isOn: $preferences.preloadPreviews)
+        } footer: {
+            Text("获得录屏权限后，在后台准备窗口缩略图。打开总览时先显示最近的画面，再刷新。仅保存在内存中，锁屏或关闭此项时清空。")
+        }
         Section("窗口布局") {
             LabeledContent("缩略图宽度") {
                 Slider(value: $preferences.thumbnailWidth, in: 168...360, step: 8)
