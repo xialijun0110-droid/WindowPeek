@@ -1,11 +1,25 @@
 import AppKit
 import Carbon
 
+enum HotKeyAction: Int, CaseIterable {
+    case overview, snip, pin
+
+    func combinations(for shortcut: Shortcut) -> [Shortcut] {
+        if self == .overview, !shortcut.modifiers.contains(.shift),
+           let reverse = Shortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers.union(.shift)) {
+            return [shortcut, reverse]
+        }
+        return [shortcut]
+    }
+}
+
 struct Shortcut: Equatable, Codable {
     let keyCode: UInt16
     let modifiers: NSEvent.ModifierFlags
 
     static let optionTab = Shortcut(keyCode: UInt16(kVK_Tab), modifiers: .option)!
+    static let defaultSnip = Shortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.option, .shift])!
+    static let defaultPin = Shortcut(keyCode: UInt16(kVK_ANSI_V), modifiers: [.option, .shift])!
 
     init?(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
         // 忽略 Caps Lock、方向键自带的 Fn / 数字键盘标记及左右修饰键差异。
@@ -19,6 +33,20 @@ struct Shortcut: Equatable, Codable {
 
     // Shift 可临时改变切换方向。松开它不应提前确认窗口。
     var holdModifiers: NSEvent.ModifierFlags { modifiers.subtracting(.shift) }
+
+    // 常用键交给系统菜单排版，无法用单个字符表示的键位保留原标签。
+    var menuKey: String? {
+        switch Int(keyCode) {
+        case kVK_Tab: return "\t"
+        case kVK_Space: return " "
+        case kVK_Return: return "\r"
+        case kVK_Escape: return "\u{1b}"
+        default:
+            guard let key = Self.keyNames[Int(keyCode)], key.count == 1,
+                  key.first?.isASCII == true else { return nil }
+            return key.lowercased()
+        }
+    }
 
     var label: String {
         var prefix = ""
@@ -94,36 +122,47 @@ struct Shortcut: Equatable, Codable {
 
 /// 所有注册和回调均在主线程进行。
 final class GlobalHotKey {
-    var onPress: ((Bool) -> Void)?
+    var onPress: ((HotKeyAction, Bool) -> Void)?
 
     private static let signature: OSType = 0x5750656B // WPeK
     private var handler: EventHandlerRef?
-    private var bindings: [UInt32: EventHotKeyRef] = [:]
-    private var primaryID: UInt32?
+    private struct Binding {
+        let ref: EventHotKeyRef
+        let action: HotKeyAction
+        let reverse: Bool
+    }
+    private var bindings: [UInt32: Binding] = [:]
 
-    func register(_ shortcut: Shortcut) -> OSStatus {
-        var combinations = [shortcut.carbonFlags]
-        if !shortcut.modifiers.contains(.shift) {
-            combinations.append(shortcut.carbonFlags | UInt32(shiftKey))
-        }
+    func isRegistered(_ action: HotKeyAction) -> Bool {
+        bindings.values.contains { $0.action == action }
+    }
 
-        // 先试注册新组合，全部成功才释放旧组合。旧反向键也可能正好是新正向键。
-        var next: [UInt32: EventHotKeyRef] = [:]
+    func register(_ shortcut: Shortcut, for action: HotKeyAction) -> OSStatus {
         let code = UInt32(shortcut.keyCode)
-        for flags in combinations {
+        let combinations = action.combinations(for: shortcut)
+        // 仅替换当前功能的按键。包括反向键在内的所有组合都成功才提交。
+        var next = bindings.filter { $0.value.action != action }
+        for key in combinations where next[(code << 16) | key.carbonFlags] != nil {
+            return OSStatus(eventHotKeyExistsErr)
+        }
+        func rollback() {
+            for (id, added) in next where bindings[id] == nil { UnregisterEventHotKey(added.ref) }
+        }
+        for (index, key) in combinations.enumerated() {
+            let flags = key.carbonFlags
             let id = (code << 16) | flags
             if let existing = bindings[id] {
-                next[id] = existing
+                next[id] = Binding(ref: existing.ref, action: action, reverse: index > 0)
                 continue
             }
             var ref: EventHotKeyRef?
             let status = RegisterEventHotKey(code, flags, EventHotKeyID(signature: Self.signature, id: id),
                                              GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
             guard status == noErr, let ref else {
-                for (key, added) in next where bindings[key] == nil { UnregisterEventHotKey(added) }
+                rollback()
                 return status == noErr ? OSStatus(eventHotKeyInvalidErr) : status
             }
-            next[id] = ref
+            next[id] = Binding(ref: ref, action: action, reverse: index > 0)
         }
 
         if handler == nil {
@@ -131,20 +170,18 @@ final class GlobalHotKey {
             let status = InstallEventHandler(GetApplicationEventTarget(), Self.receive, 1, &type,
                                              Unmanaged.passUnretained(self).toOpaque(), &handler)
             guard status == noErr else {
-                for ref in next.values { UnregisterEventHotKey(ref) }
+                rollback()
                 return status
             }
         }
-        for (id, old) in bindings where next[id] == nil { UnregisterEventHotKey(old) }
+        for (id, old) in bindings where next[id] == nil { UnregisterEventHotKey(old.ref) }
         bindings = next
-        primaryID = (code << 16) | shortcut.carbonFlags
         return noErr
     }
 
     func unregister() {
-        for ref in bindings.values { UnregisterEventHotKey(ref) }
+        for ref in bindings.values { UnregisterEventHotKey(ref.ref) }
         bindings.removeAll()
-        primaryID = nil
         if let handler { RemoveEventHandler(handler) }
         handler = nil
     }
@@ -158,8 +195,8 @@ final class GlobalHotKey {
                                        nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
         guard status == noErr, key.signature == GlobalHotKey.signature else { return OSStatus(eventNotHandledErr) }
         let owner = Unmanaged<GlobalHotKey>.fromOpaque(context).takeUnretainedValue()
-        guard owner.bindings[key.id] != nil else { return OSStatus(eventNotHandledErr) }
-        owner.onPress?(key.id != owner.primaryID)
+        guard let binding = owner.bindings[key.id] else { return OSStatus(eventNotHandledErr) }
+        owner.onPress?(binding.action, binding.reverse)
         return noErr
     }
 }

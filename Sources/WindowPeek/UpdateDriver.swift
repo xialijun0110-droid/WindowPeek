@@ -101,7 +101,7 @@ enum UpdateIssue {
         switch self {
         case .connection:
             title = route.stage == .downloading ? "安装包下载中断" : "无法连接更新服务器"
-            suggestion = "已重试 \(route.attempt) 次。请检查网络连接，稍后再检查更新，或从 WindowPeek 的 GitHub 发布页手动下载。"
+            suggestion = "已重试 \(route.attempt) 次。请检查网络连接，稍后再检查更新，或从林夕的 GitHub 发布页手动下载。"
         case .certificate:
             title = "无法验证更新服务器的证书"
             suggestion = "已停止更新。请检查系统时间和网络连接，不要忽略证书警告。"

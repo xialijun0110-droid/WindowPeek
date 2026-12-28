@@ -3,26 +3,30 @@ import ApplicationServices
 
 enum WindowFocus {
     @MainActor private static var pending: Task<Void, Never>?
+    @MainActor private static var closeAlert: NSAlert?
     private static let messageTimeout: Float = 0.25
     private static let unsafeToClose = "无法唯一确认窗口，请在原应用中关闭"
+    private enum CloseChoice { case cancel, window, application }
 
     @MainActor static func cancel() {
         pending?.cancel()
         pending = nil
+        if let closeAlert, NSApp.modalWindow === closeAlert.window { NSApp.abortModal() }
     }
 
     @MainActor static func activate(_ entry: WindowEntry, completion: @escaping (String?) -> Void) {
         start(entry, closing: false, completion: completion)
     }
 
-    @MainActor static func close(_ entry: WindowEntry, completion: @escaping (String?) -> Void) {
-        start(entry, closing: true, completion: completion)
+    @MainActor static func close(_ entry: WindowEntry, askToQuit: Bool = true, completion: @escaping (String?) -> Void) {
+        start(entry, closing: true, askToQuit: askToQuit, completion: completion)
     }
 
-    @MainActor private static func start(_ entry: WindowEntry, closing: Bool, completion: @escaping (String?) -> Void) {
+    @MainActor private static func start(_ entry: WindowEntry, closing: Bool, askToQuit: Bool = false,
+                                         completion: @escaping (String?) -> Void) {
         cancel()
         pending = Task {
-            let message = await perform(entry, closing: closing)
+            let message = await perform(entry, closing: closing, askToQuit: askToQuit)
             guard !Task.isCancelled else { return }
             pending = nil
             completion(message)
@@ -61,7 +65,7 @@ enum WindowFocus {
     }
 
     // 让同步的跨进程 AX 调用离开主线程。每次产生窗口操作前检查取消状态。
-    private static func perform(_ entry: WindowEntry, closing: Bool) async -> String? {
+    private static func perform(_ entry: WindowEntry, closing: Bool, askToQuit: Bool) async -> String? {
         guard !Task.isCancelled else { return nil }
         guard windowInfo(entry) != nil else { return "窗口已关闭或不可用" }
         guard AXIsProcessTrusted() else {
@@ -95,7 +99,24 @@ enum WindowFocus {
             guard let index = closeMatch(title: entry.title, frame: entry.frame, candidates: candidates) else {
                 return unsafeToClose
             }
-            return pressClose(on: windows[index], for: entry)
+            let target = windows[index]
+            if askToQuit, windows.count == 1, let running = NSRunningApplication(processIdentifier: entry.pid),
+               canOfferQuit(running), isLastWindow(target, for: entry) {
+                let choice = await confirmClose(running.localizedName ?? entry.appName)
+                guard !Task.isCancelled, choice != .cancel else { return nil }
+                // 用户考虑期间可能发生窗口增减、应用重启或进程号复用。退出前必须重新核实。
+                guard !running.isTerminated, NSRunningApplication(processIdentifier: entry.pid) == running,
+                      AXIsProcessTrusted() else { return unsafeToClose }
+                if choice == .application {
+                    guard canOfferQuit(running), isLastWindow(target, for: entry), !running.isTerminated else {
+                        return "窗口状态已变化，未退出应用"
+                    }
+                    guard !Task.isCancelled else { return nil }
+                    // 只请求正常退出，允许应用显示保存提示或拒绝退出。
+                    return running.terminate() ? nil : "应用未接受退出请求，请在原应用中退出"
+                }
+            }
+            return pressClose(on: target, for: entry)
         }
         guard let current = windowInfo(entry) else { return "窗口已关闭或不可用" }
         let title = current[kCGWindowName as String] as? String ?? entry.title
@@ -123,6 +144,55 @@ enum WindowFocus {
         return raised == .success || main == .success ? nil : "仅切到应用，无法将目标窗口置前"
     }
 
+    @MainActor private static func confirmClose(_ name: String) -> CloseChoice {
+        guard !Task.isCancelled else { return .cancel }
+        let alert = NSAlert()
+        alert.messageText = "是否同时退出“\(name)”？"
+        alert.informativeText = "这是“\(name)”的最后一个窗口。退出应用也会停止它的后台任务。"
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "仅关闭窗口")
+        alert.addButton(withTitle: "退出应用").hasDestructiveAction = true
+        closeAlert = alert
+        defer { closeAlert = nil }
+        alert.window.level = .floating
+        alert.window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        NSApp.activate()
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return .window
+        case .alertThirdButtonReturn: return .application
+        default: return .cancel
+        }
+    }
+
+    private static func canOfferQuit(_ running: NSRunningApplication) -> Bool {
+        guard running.activationPolicy == .regular, !running.isTerminated, running.isFinishedLaunching,
+              running.processIdentifier > 1, running.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let identifier = running.bundleIdentifier, let path = running.bundleURL?.path else { return false }
+        return identifier != "com.apple.finder" && !path.hasPrefix("/System/Library/")
+    }
+
+    // 不能只查看筛选结果。所有桌面和最小化窗口都要计入，弹窗和附加面板也不能当作唯一主窗口。
+    private static func isLastWindow(_ target: AXUIElement, for entry: WindowEntry) -> Bool {
+        let app = AXUIElementCreateApplication(entry.pid)
+        AXUIElementSetMessagingTimeout(app, messageTimeout)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement], windows.count == 1, CFEqual(windows[0], target),
+              AXUIElementCopyAttributeValue(target, kAXSubroleAttribute as CFString, &value) == .success,
+              value as? String == kAXStandardWindowSubrole as String,
+              AXUIElementCopyAttributeValue(target, kAXModalAttribute as CFString, &value) == .success,
+              value as? Bool == false, let siblings = verifiedSiblings(of: target, for: entry) else { return false }
+        return onlyStandardLayerWindow(entry, in: siblings)
+    }
+
+    static func onlyStandardLayerWindow(_ entry: WindowEntry, in siblings: [[String: Any]]) -> Bool {
+        let windows = siblings.filter { ($0[kCGWindowLayer as String] as? Int ?? 0) == 0 }
+        guard windows.count == 1, let item = windows.first else { return false }
+        return item[kCGWindowLayer as String] as? Int == 0 &&
+            item[kCGWindowNumber as String] as? CGWindowID == entry.id &&
+            item[kCGWindowOwnerPID as String] as? pid_t == entry.pid
+    }
+
     private static func pressClose(on target: AXUIElement, for entry: WindowEntry) -> String? {
         var button: CFTypeRef?
         guard AXUIElementCopyAttributeValue(target, kAXCloseButtonAttribute as CFString, &button) == .success,
@@ -131,20 +201,24 @@ enum WindowFocus {
         }
         let closeButton = button as! AXUIElement
         AXUIElementSetMessagingTimeout(closeButton, messageTimeout)
-
-        // AX 列表可能不含其他桌面的窗口。再用系统窗口列表交叉核对，避免同名同位置误关。
-        guard let latest = attributes(of: target), latest.title == entry.title, sameFrame(entry.frame, latest.frame),
-              let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else {
-            return unsafeToClose
-        }
-        let siblings = list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == entry.pid }
-        let candidates = siblings.map { (title: $0[kCGWindowName as String] as? String ?? "", frame: bounds(of: $0)) }
-        guard let index = closeMatch(title: entry.title, frame: entry.frame, candidates: candidates),
-              siblings[index][kCGWindowNumber as String] as? CGWindowID == entry.id else { return unsafeToClose }
+        guard verifiedSiblings(of: target, for: entry) != nil else { return unsafeToClose }
         guard !Task.isCancelled else { return nil }
         // 只按一次原生关闭按钮。保存确认、取消等由目标应用处理，超时也不重试。
         let result = AXUIElementPerformAction(closeButton, kAXPressAction as CFString)
         return result == .success ? nil : "未能确认关闭请求，请检查原应用"
+    }
+
+    private static func verifiedSiblings(of target: AXUIElement, for entry: WindowEntry) -> [[String: Any]]? {
+        // AX 列表可能不含其他桌面的窗口。再用系统窗口列表交叉核对，避免同名同位置误关。
+        guard let latest = attributes(of: target), latest.title == entry.title, sameFrame(entry.frame, latest.frame),
+              let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        let siblings = list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == entry.pid }
+        let candidates = siblings.map { (title: $0[kCGWindowName as String] as? String ?? "", frame: bounds(of: $0)) }
+        guard let index = closeMatch(title: entry.title, frame: entry.frame, candidates: candidates),
+              siblings[index][kCGWindowNumber as String] as? CGWindowID == entry.id else { return nil }
+        return siblings
     }
 
     @MainActor private static func activateApp(_ entry: WindowEntry, notice: String? = nil) -> String? {

@@ -1,6 +1,39 @@
 import AppKit
 import Carbon
 
+// 仅调整总览内发给文本框的事件，不更改系统按键状态，也不跳过输入法。
+struct WindowSearchInput {
+    enum ReleaseAction { case stay, dismiss, confirm }
+    var held: NSEvent.ModifierFlags = []
+    var locked = false
+
+    func released(_ flags: NSEvent.ModifierFlags) -> Bool {
+        !held.isEmpty && !flags.isSuperset(of: held)
+    }
+
+    mutating func finishHold(mode: SwitchMode) -> ReleaseAction {
+        defer { held = [] }
+        guard !locked, !held.isEmpty else { return .stay }
+        switch mode {
+        case .browse: return .stay
+        case .holdToBrowse: return .dismiss
+        case .holdToSwitch: return .confirm
+        }
+    }
+
+    func editorEvent(_ event: NSEvent) -> NSEvent {
+        guard event.type == .keyDown, !held.isEmpty, event.modifierFlags.isSuperset(of: held),
+              let plain = event.charactersIgnoringModifiers else { return event }
+        // 保留 Shift / 大小写状态，但不要让 ⌥W 变成 ∑，或让 ⌥E 启用重音组合。
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(held)
+        guard flags.intersection([.command, .control, .option]).isEmpty else { return event }
+        return NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: flags,
+                               timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                               characters: plain, charactersIgnoringModifiers: plain, isARepeat: event.isARepeat,
+                               keyCode: event.keyCode) ?? event
+    }
+}
+
 // 只平滑没有相位和像素精度的普通滚轮。触控板的惯性滚动仍交给 AppKit。
 struct WheelMotion {
     private(set) var target: CGFloat?
@@ -110,7 +143,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     private var step = 0
     private var task: Task<Void, Never>?
     private var releaseTimer: Timer?
-    private var heldModifiers: NSEvent.ModifierFlags = []
+    private var input = WindowSearchInput()
     private let switchMode: SwitchMode
     private var lastMove: CFTimeInterval = 0
     private var wheel = WheelMotion()
@@ -190,16 +223,16 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         gear.imagePosition = .imageOnly
         gear.target = self
         gear.action = #selector(openSettings)
-        gear.toolTip = "WindowPeek 设置"
+        gear.toolTip = "林夕设置"
         container.addSubview(gear)
     }
 
     func present(reverse: Bool, fromShortcut: Bool) {
         let started = CACurrentMediaTime()
         step = reverse ? -1 : (fromShortcut && switchMode == .holdToSwitch ? 1 : 0)
-        if fromShortcut && switchMode != .browse {
+        if fromShortcut {
             let modifiers = preferences.shortcut.holdModifiers
-            heldModifiers = modifiers
+            input.held = modifiers
             // 正常由 flagsChanged 处理松键，面板还没成为键盘窗口时由轮询兜底。
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
                 guard !NSEvent.modifierFlags.isSuperset(of: modifiers) else { return }
@@ -214,7 +247,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
                 let items = try await WindowList.read(offscreen: preferences.includeOffscreen,
                                                       excluded: Set(preferences.excluded))
                 guard let self, !Task.isCancelled else { return }
-                if self.didRelease(NSEvent.modifierFlags) {
+                if self.input.released(NSEvent.modifierFlags) {
                     self.handleRelease()
                     guard !self.finished else { return }
                 }
@@ -271,7 +304,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         canCapture = capture
         ready = true
         render()
-        if didRelease(NSEvent.modifierFlags) {
+        if input.released(NSEvent.modifierFlags) {
             handleRelease()
             if finished { return }
         }
@@ -308,9 +341,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         countLabel.stringValue = "\(entries.count) 个窗口"
         gear.frame = CGRect(x: width - 43, y: 18, width: 26, height: 26)
         hint.frame = CGRect(x: searchBox.frame.maxX + 4, y: 22, width: width - searchBox.frame.maxX - 53, height: 19)
-        let action = switchMode == .holdToBrowse && !heldModifiers.isEmpty ? "松开收起" : triggerLabel
-        hint.stringValue = canCapture ? action : "需录屏权限"
-        hint.toolTip = canCapture ? "\(action)，回车确认，Esc 退出" : "点击齿轮，开启屏幕录制权限"
+        updateHint()
         scroll.frame = NSRect(origin: CGPoint(x: 0, y: 54), size: layout.viewport)
         canvas.frame = NSRect(origin: .zero, size: layout.canvas)
         scroll.contentView.scroll(to: .zero)
@@ -322,7 +353,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         cardsByID.removeAll(keepingCapacity: true)
         cards = entries.enumerated().map { i, entry in
             if icons[entry.pid] == nil { icons[entry.pid] = NSRunningApplication(processIdentifier: entry.pid)?.icon }
-            let number = switchMode == .holdToBrowse ? nil : i + 1
+            let number = switchMode == .holdToBrowse || input.locked ? nil : i + 1
             let card = WindowCard(entry: entry, number: number, icon: icons[entry.pid], frame: layout.frame(i))
             cardsByID[entry.id] = card
             card.preview = shots[entry.id]
@@ -377,19 +408,34 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         select(grid.move(from: current, horizontal: vertical ? 0 : direction, vertical: vertical ? direction : 0))
     }
 
-    func controlTextDidChange(_ obj: Notification) { render() }
-
-    private func didRelease(_ flags: NSEvent.ModifierFlags) -> Bool {
-        !heldModifiers.isEmpty && !flags.isSuperset(of: heldModifiers)
+    private func updateHint() {
+        let action = input.locked ? "Esc 退出" :
+            (switchMode == .holdToBrowse && !input.held.isEmpty ? "松开收起" : triggerLabel)
+        hint.stringValue = canCapture ? action : "需录屏权限"
+        hint.toolTip = canCapture ? "输入或点击搜索框可保持总览，回车确认，Esc 退出" : "点击齿轮，开启屏幕录制权限"
     }
 
-    // 无论是快速点按、滚动中松手还是正常松键，浏览模式都不能交付选中项。
+    private func lockSearch() {
+        guard !input.locked else { return }
+        input.locked = true
+        releaseTimer?.invalidate()
+        releaseTimer = nil
+        updateHint()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        lockSearch()
+        render()
+    }
+
+    // 标记文字可能还没有写入文本框，先保护正在组字的搜索，再消耗这次松键。
     private func handleRelease() {
         guard !finished else { return }
-        switch switchMode {
-        case .holdToBrowse: dismiss()
-        case .holdToSwitch: confirm()
-        case .browse: break
+        if (firstResponder as? NSTextView)?.hasMarkedText() == true { lockSearch() }
+        switch input.finishHold(mode: switchMode) {
+        case .dismiss: dismiss()
+        case .confirm: confirm()
+        case .stay: break
         }
     }
 
@@ -473,14 +519,23 @@ final class Overview: NSPanel, NSTextFieldDelegate {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel, handleWheel(event) { return }
-        if event.type == .leftMouseDown, wheelLink != nil { stopWheel() }
-        if event.type == .flagsChanged, didRelease(event.modifierFlags) {
+        if event.type == .leftMouseDown {
+            if wheelLink != nil { stopWheel() }
+            if searchBox.bounds.contains(searchBox.convert(event.locationInWindow, from: nil)) {
+                lockSearch()
+                if search.currentEditor() == nil { makeFirstResponder(search) }
+            }
+        }
+        if event.type == .flagsChanged, input.released(event.modifierFlags) {
             handleRelease()
+            if input.locked { super.sendEvent(event) }
             return
         }
+        guard event.type == .keyDown else { super.sendEvent(event); return }
         // 组字和输入法候选由系统处理，避免数字选词或回车时误切窗口。
-        guard event.type == .keyDown, (firstResponder as? NSTextView)?.hasMarkedText() != true else {
-            super.sendEvent(event)
+        if (firstResponder as? NSTextView)?.hasMarkedText() == true {
+            lockSearch()
+            super.sendEvent(input.editorEvent(event))
             return
         }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
@@ -495,14 +550,25 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         default:
             let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
                           kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
-            if switchMode != .holdToBrowse, !event.isARepeat, flags.subtracting(heldModifiers).isEmpty,
+            if !input.held.isEmpty, event.keyCode == preferences.shortcut.keyCode, flags.subtracting(.shift) == input.held {
+                // 全局快捷键已由 Carbon 处理，不能再把触发键本身插入搜索框。
+                return
+            }
+            // 自由浏览时，只有直接按数字才跳转。按住启动修饰键输入数字仍可搜索。
+            let numberFlags = switchMode == .browse ? flags : flags.subtracting(input.held)
+            if !input.locked, switchMode != .holdToBrowse, !event.isARepeat, numberFlags.isEmpty,
                search.stringValue.isEmpty,
                let i = digits.firstIndex(of: key), cards.indices.contains(i) {
                 dismiss(cards[i].entry)
             } else if flags == .command, key == kVK_ANSI_Comma {
                 openSettings()
             } else {
-                super.sendEvent(event)
+                let textEvent = input.editorEvent(event)
+                if textEvent.modifierFlags.intersection([.command, .control, .function]).isEmpty,
+                   let text = textEvent.characters, text.rangeOfCharacter(from: .controlCharacters.inverted) != nil {
+                    lockSearch()
+                }
+                super.sendEvent(textEvent)
             }
         }
     }

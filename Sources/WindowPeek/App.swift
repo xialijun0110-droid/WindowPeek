@@ -9,19 +9,29 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let hotKey = GlobalHotKey()
     private var statusItem: NSStatusItem!
     private let browse = NSMenuItem()
+    private let capture = NSMenuItem()
+    private let pin = NSMenuItem()
+    private let togglePins = NSMenuItem()
+    private let closePins = NSMenuItem()
+    private let pins = PinBoard()
+    private lazy var snips = SnipController(
+        onPin: { [weak self] in self?.pins.pin($0) },
+        onNotice: { [weak self] in self?.notify($0) }
+    )
     private let checkUpdates = NSMenuItem()
     private lazy var updateDriver = UpdateDriver(hostBundle: .main, delegate: self)
     private lazy var updater = SPUUpdater(
         hostBundle: .main, applicationBundle: .main, userDriver: updateDriver, delegate: updateDriver
     )
-    private var registered = false
     private var panel: Overview?
     private var toast: NSPanel?
     private lazy var settings = SettingsController(
         preferences: preferences,
         updater: updater,
-        changeShortcut: { [weak self] value in self?.changeShortcut(value) },
-        preview: { [weak self] in self?.show() }
+        changeShortcut: { [weak self] action, value in self?.changeShortcut(action, value) },
+        preview: { [weak self] in self?.show() },
+        capture: { [weak self] in self?.takeScreenshot() },
+        pin: { [weak self] in self?.pastePin() }
     )
 
     static func main() {
@@ -33,18 +43,41 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        previews.onSuspend = { [weak self] in self?.panel?.dismiss() }
+        pins.onChange = { [weak self] in self?.updatePinMenu() }
+        pins.onNotice = { [weak self] in self?.notify($0) }
+        pins.onSave = { [weak self] in self?.snips.savePinnedImage($0) }
+        previews.onSuspend = { [weak self] in
+            self?.panel?.dismiss()
+            self?.snips.cancel()
+            self?.pins.hide()
+            self?.toast?.orderOut(nil)
+        }
         previews.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: "WindowPeek")
-            ?? NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "WindowPeek")
-        image?.isTemplate = true
-        statusItem.button?.image = image
+        statusItem.button?.image = Self.statusIcon()
         let menu = NSMenu()
-        browse.target = self
-        browse.action = #selector(showFromMenu)
-        menu.addItem(browse)
-        menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        let heading = NSMenuItem.sectionHeader(title: "林夕")
+        let icon = NSApp.applicationIconImage.copy() as? NSImage
+        icon?.size = NSSize(width: 24, height: 24)
+        heading.image = icon
+        menu.addItem(heading)
+        menu.addItem(.separator())
+        func add(_ item: NSMenuItem, _ action: Selector, _ symbol: String) {
+            item.target = self
+            item.action = action
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        add(browse, #selector(showFromMenu), "macwindow.on.rectangle")
+        add(capture, #selector(takeScreenshot), "viewfinder")
+        add(pin, #selector(pastePin), "doc.on.clipboard")
+        add(togglePins, #selector(toggleAllPins), "eye")
+        add(closePins, #selector(closeAllPins), "xmark.rectangle")
+        updatePinMenu()
+        menu.addItem(.separator())
+        let prefs = menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",")
+        prefs.target = self
+        prefs.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         checkUpdates.title = "检查更新…"
         checkUpdates.target = self
         checkUpdates.action = #selector(checkForUpdates)
@@ -62,14 +95,13 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         menu.addItem(checkUpdates)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "退出 WindowPeek", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "退出林夕", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
-        hotKey.onPress = { [weak self] reverse in self?.pressed(reverse: reverse) }
-        registered = hotKey.register(preferences.shortcut) == noErr
-        updateMenu()
-        if !registered {
-            settings.show(shortcutError: "快捷键或其反向组合已被占用，请重新录入。")
+        hotKey.onPress = { [weak self] action, reverse in self?.pressed(action, reverse: reverse) }
+        registerMissingShortcuts()
+        if let action = HotKeyAction.allCases.first(where: { !hotKey.isRegistered($0) }) {
+            settings.show(shortcutError: "\(title(action))快捷键已被占用，请重新录入。", action: action)
         } else if !UserDefaults.standard.bool(forKey: "welcomed") {
             settings.show()
             UserDefaults.standard.set(true, forKey: "welcomed")
@@ -88,18 +120,114 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updater.checkForUpdates()
     }
 
-    private func updateMenu() {
-        let label = registered ? preferences.shortcut.label : "快捷键未启用"
-        browse.title = "查看窗口     " + label
-        statusItem.button?.toolTip = "WindowPeek · " + label
+    // 菜单栏使用单色模板，保留三张卡片和 ⌥ 键帽的轮廓。
+    private static func statusIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 21, height: 18), flipped: false) { _ in
+            NSColor.black.setFill()
+            for (x, y, angle): (CGFloat, CGFloat, CGFloat) in [(4, 10.2, 18), (10.5, 11.5, 0), (17, 10.2, -18)] {
+                let tab = NSBezierPath(roundedRect: NSRect(x: -2.8, y: -5, width: 5.6, height: 10), xRadius: 1.25, yRadius: 1.25)
+                var transform = AffineTransform()
+                transform.translate(x: x, y: y)
+                transform.rotate(byDegrees: angle)
+                tab.transform(using: transform)
+                tab.fill()
+            }
+            let context = NSGraphicsContext.current?.cgContext
+            context?.setBlendMode(.clear)
+            NSBezierPath(roundedRect: NSRect(x: 2.5, y: 0, width: 16, height: 10), xRadius: 2.8, yRadius: 2.8).fill()
+            context?.setBlendMode(.normal)
+            NSBezierPath(roundedRect: NSRect(x: 3.5, y: 0.5, width: 14, height: 8.5), xRadius: 2, yRadius: 2).fill()
+            context?.setBlendMode(.clear)
+            let option = NSBezierPath()
+            option.move(to: NSPoint(x: 6.7, y: 6.6))
+            option.line(to: NSPoint(x: 9.1, y: 6.6))
+            option.line(to: NSPoint(x: 11.9, y: 3))
+            option.line(to: NSPoint(x: 14.3, y: 3))
+            option.move(to: NSPoint(x: 12, y: 6.6))
+            option.line(to: NSPoint(x: 14.3, y: 6.6))
+            option.lineWidth = 1.4
+            option.lineCapStyle = .round
+            option.stroke()
+            context?.setBlendMode(.normal)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "林夕"
+        return image
     }
 
-    private func changeShortcut(_ value: Shortcut) -> String? {
-        guard hotKey.register(value) == noErr else { return "该组合或它的反向快捷键不可用，请换一组。" }
-        registered = true
-        preferences.shortcut = value
-        updateMenu()
+    private func title(_ action: HotKeyAction) -> String {
+        switch action {
+        case .overview: return "窗口管理"
+        case .snip: return "截图"
+        case .pin: return "从剪贴板贴图"
+        }
+    }
+
+    private func registerMissingShortcuts() {
+        for action in HotKeyAction.allCases where !hotKey.isRegistered(action) {
+            _ = hotKey.register(preferences.shortcut(for: action), for: action)
+        }
+        for (action, item) in [(HotKeyAction.overview, browse), (.snip, capture), (.pin, pin)] {
+            let shortcut = preferences.shortcut(for: action)
+            let registered = hotKey.isRegistered(action)
+            if registered, let key = shortcut.menuKey {
+                item.title = title(action)
+                item.keyEquivalent = key
+                item.keyEquivalentModifierMask = shortcut.modifiers
+            } else {
+                item.keyEquivalent = ""
+                item.title = title(action) + "     " + (registered ? shortcut.label : "快捷键未启用")
+            }
+        }
+        statusItem.button?.toolTip = "林夕"
+    }
+
+    private func changeShortcut(_ action: HotKeyAction, _ value: Shortcut) -> String? {
+        guard hotKey.register(value, for: action) == noErr else {
+            return "快捷键与其他功能、窗口反向切换键或系统快捷键冲突，请换一组。"
+        }
+        preferences.setShortcut(value, for: action)
+        registerMissingShortcuts()
         return nil
+    }
+
+    private func updatePinMenu() {
+        togglePins.isHidden = pins.count == 0
+        closePins.isHidden = pins.count == 0
+        togglePins.title = (pins.hasVisiblePins ? "隐藏全部贴图" : "显示全部贴图") + "（\(pins.count)）"
+        closePins.title = "关闭全部贴图…"
+    }
+
+    @objc private func toggleAllPins() { pins.toggleVisible() }
+
+    @objc private func closeAllPins() {
+        let alert = NSAlert()
+        alert.messageText = "关闭全部 \(pins.count) 张贴图？"
+        alert.informativeText = "尚未保存的贴图会丢失。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "全部关闭")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertSecondButtonReturn { pins.closeAll() }
+    }
+
+    @objc private func takeScreenshot() {
+        guard !snips.isActive else { return }
+        panel?.dismiss()
+        toast?.orderOut(nil)
+        snips.start()
+    }
+
+    @objc private func pastePin() {
+        guard !snips.isActive else { return }
+        panel?.dismiss()
+        pins.paste()
+    }
+
+    private func notify(_ message: String) {
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+            notice(message, screen: screen)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -110,6 +238,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         updateDriver.cancelRetry()
         hotKey.unregister()
+        snips.cancel()
+        pins.closeAll()
         panel?.dismiss()
     }
 
@@ -119,13 +249,19 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc private func showFromMenu() { show() }
 
-    private func pressed(reverse: Bool) {
+    private func pressed(_ action: HotKeyAction, reverse: Bool) {
         if settings.isRecording {
-            let shortcut = preferences.shortcut
+            let shortcut = preferences.shortcut(for: action)
             let flags = reverse ? shortcut.modifiers.union(.shift) : shortcut.modifiers
             if let recorded = Shortcut(keyCode: shortcut.keyCode, modifiers: flags) {
                 settings.acceptRegistered(recorded)
             }
+        } else if snips.isActive || NSApp.modalWindow != nil {
+            return
+        } else if action == .snip {
+            takeScreenshot()
+        } else if action == .pin {
+            pastePin()
         } else if let panel {
             panel.move(reverse ? -1 : 1)
         } else {
@@ -138,7 +274,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         WindowFocus.cancel()
         toast?.orderOut(nil)
         panel?.dismiss()
-        let label = registered ? preferences.shortcut.label + "  切换" : "Tab  切换"
+        let label = hotKey.isRegistered(.overview) ? preferences.shortcut.label + "  切换" : "Tab  切换"
         previews.begin()
         let overview = Overview(preferences: preferences, screen: screen, triggerLabel: label, previews: previews)
         panel = overview
@@ -151,7 +287,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let done: (String?) -> Void = { [weak self] message in
                 if let message { self?.notice(message, screen: screen) }
             }
-            if close { WindowFocus.close(entry, completion: done) }
+            if close { WindowFocus.close(entry, askToQuit: self.preferences.askToQuitLastWindow, completion: done) }
             else { WindowFocus.activate(entry, completion: done) }
         }
         overview.present(reverse: reverse, fromShortcut: fromShortcut)
@@ -199,7 +335,7 @@ extension WindowPeek: SPUStandardUserDriverDelegate {
         DispatchQueue.main.async {
             self.checkUpdates.badge = .updates(count: 1)
             if !NSApp.isActive, let screen = NSScreen.main {
-                self.notice("WindowPeek 有新版本，点菜单栏的“检查更新…”查看", screen: screen)
+                self.notice("林夕有新版本，点菜单栏的“检查更新…”查看", screen: screen)
             }
         }
     }

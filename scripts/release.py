@@ -174,18 +174,18 @@ def mirror_version(data):
 
 def installation(version, rule, identity, notarized, local_signing=False):
     link = download_url(version)
-    text = f"""**[下载 WindowPeek {version}]({link})** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256]({URL}/releases/tag/v{version})
+    text = f"""**[下载林夕 {version}]({link})** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256]({URL}/releases/tag/v{version})
 
 ## 安装
 
-1. 打开下载的 DMG，将 **WindowPeek** 拖入「应用程序」，然后推出安装盘。
-2. 在「应用程序」里双击 **WindowPeek**。{'' if notarized else '如果看到“Apple 无法验证”，按下方说明处理。'}
-3. 在 WindowPeek 设置中按需开启「屏幕录制」以显示缩略图，开启「辅助功能」以切换到指定窗口。若权限未生效，退出并重新打开应用。"""
+1. 打开下载的 DMG，将 **林夕**（文件名 `WindowPeek.app`）拖入「应用程序」，然后推出安装盘。
+2. 在「应用程序」里双击 **林夕**。{'' if notarized else '如果看到“Apple 无法验证”，按下方说明处理。'}
+3. 在林夕设置中按需开启「屏幕录制」以显示缩略图和截图，开启「辅助功能」以切换到指定窗口。若权限未生效，退出并重新打开应用。"""
     if notarized:
         return text
     if local_signing:
         text += ("\n\n从 1.1.3 或更早版本升级时，macOS 可能需要重新授权。若系统开关已打开但应用仍显示"
-                 "「去开启」，请先退出 WindowPeek，在「隐私与安全性」中移除相应权限下的 WindowPeek 旧记录，"
+                 "「去开启」，请先退出林夕，在「隐私与安全性」中移除相应权限下的林夕或 WindowPeek 旧记录，"
                  "再添加「应用程序」里的新版并按需开启。")
     command = ('(app=/Applications/WindowPeek.app; [ ! -L "$app" ] && /usr/bin/codesign --verify '
                f'--deep --strict --all-architectures -R={shlex.quote(rule)} "$app" && '
@@ -353,7 +353,7 @@ class GitHub:
                 "构建期间本地或远端状态发生变化，已停止")
         print("创建草稿并逐字节复核附件…", flush=True)
         run(self.gh, "release", "create", tag, *files.values(), "--repo", REPO, "--draft", "--target", "main",
-            "--title", "WindowPeek " + tag[1:], "--notes-file", notes)
+            "--title", "林夕 " + tag[1:], "--notes-file", notes)
         ids = self.releases(tag)
         require(len(ids) == 1, "无法定位本次创建的唯一草稿")
         rid = ids[0]
