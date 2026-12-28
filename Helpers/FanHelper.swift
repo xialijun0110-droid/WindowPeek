@@ -12,6 +12,7 @@ private final class Session: NSObject, FanService {
     private let user: uid_t
     private let core: FanControlCore
     private var closed = false
+    private var prepared = false
 
     init(user: uid_t, core: FanControlCore) {
         self.user = user
@@ -20,15 +21,32 @@ private final class Session: NSObject, FanService {
 
     func apply(left: Int32, right: Int32, reply: @escaping (Int32) -> Void) {
         DispatchQueue.main.async {
-            guard self.allowed else { reply(FanResult.expired.rawValue); return }
+            guard self.allowed, self.prepared else { reply(FanResult.expired.rawValue); return }
             reply(self.core.apply([Int(left), Int(right)], from: self.id).rawValue)
         }
     }
 
     func heartbeat(reply: @escaping (Int32) -> Void) {
         DispatchQueue.main.async {
-            guard self.allowed else { reply(FanResult.expired.rawValue); return }
+            guard self.allowed else {
+                reply(self.prepared ? FanResult.expired.rawValue : FanResult.occupied.rawValue)
+                return
+            }
+            // 复用旧版已有的心跳接口握手，避免新客户端向旧服务发送不支持的操作。
+            if !self.prepared {
+                guard !self.core.controlling else { reply(FanResult.occupied.rawValue); return }
+                self.prepared = true
+                reply(FanResult.ready.rawValue)
+                return
+            }
             reply(self.core.heartbeat(self.id).rawValue)
+        }
+    }
+
+    func recover(mask: Int32, reply: @escaping (Int32) -> Void) {
+        DispatchQueue.main.async {
+            guard self.allowed, self.prepared else { reply(FanResult.expired.rawValue); return }
+            reply(self.core.recover(mask: mask).rawValue)
         }
     }
 

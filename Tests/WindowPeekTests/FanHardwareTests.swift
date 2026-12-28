@@ -48,6 +48,18 @@ struct FanHardwareTests {
         #expect(!left.accepts(5780))
     }
 
+    @Test func delayedReadbackIsBoundedAndDoesNotRepeatTheWrite() {
+        var waits = 0
+        let wait = { waits += 1 }
+        #expect(ThermalReader.confirmFanWrite(wait: wait) { true })
+        #expect(waits == 0)
+        #expect(ThermalReader.confirmFanWrite(wait: wait) { waits == 3 })
+        #expect(waits == 3)
+        waits = 0
+        #expect(!ThermalReader.confirmFanWrite(wait: wait) { false })
+        #expect(waits == 5)
+    }
+
     @Test func malformedOrPartialDataNeverEnablesControl() {
         for missing in values.keys {
             #expect(ThermalReader.validatedFans { $0 == missing ? nil : values[$0] } == nil)

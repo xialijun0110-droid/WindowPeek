@@ -230,6 +230,16 @@ extension ThermalReader {
         return samples
     }
 
+    // 设备接受命令后，读数可能稍晚才更新。只重读，不重复写入。
+    static func confirmFanWrite(wait: () -> Void = { Thread.sleep(forTimeInterval: 0.04) },
+                                matches: () -> Bool) -> Bool {
+        for attempt in 0..<6 {
+            if attempt > 0 { wait() }
+            if matches() { return true }
+        }
+        return false
+    }
+
     #if FAN_HELPER
     func fanMode(_ index: Int) -> Int? {
         guard (0...1).contains(index), Self.supportsFanControl(chip: chip, model: model), connect(),
@@ -251,13 +261,19 @@ extension ThermalReader {
         let name = "F\(index)Md"
         guard let current = readValue(name, validateFan: true), current == 0 || current == 1 else { return false }
         if (current == 1) == enabled { return true }
-        return sendFanWord(enabled ? 1 : 0, name: name)
+        guard sendFanWord(enabled ? 1 : 0, name: name) else { return false }
+        return Self.confirmFanWrite { self.fanMode(index) == (enabled ? 1 : 0) }
     }
 
     func setTarget(_ rpm: Int, index: Int) -> Bool {
         guard (0...1).contains(index), let samples = fanSamples(), samples[index].accepts(rpm),
               readValue("F\(index)Md", validateFan: true) == 1 else { return false }
-        return sendFanWord(Float(rpm).bitPattern, name: "F\(index)Tg")
+        let name = "F\(index)Tg"
+        guard sendFanWord(Float(rpm).bitPattern, name: name) else { return false }
+        return Self.confirmFanWrite {
+            guard let actual = self.readValue(name, validateFan: true) else { return false }
+            return abs(actual - Double(rpm)) <= 1
+        }
     }
 
     private func sendFanWord(_ word: UInt32, name: String) -> Bool {

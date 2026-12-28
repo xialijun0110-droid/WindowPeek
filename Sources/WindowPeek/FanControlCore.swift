@@ -1,7 +1,7 @@
 import Foundation
 
 enum FanResult: Int32 {
-    case applied, restored, unsupported, occupied, range, hot, hardware, expired, restoreFailed, moved
+    case applied, restored, unsupported, occupied, range, hot, hardware, expired, restoreFailed, moved, ready
 }
 
 protocol FanHardware: AnyObject {
@@ -21,6 +21,7 @@ final class FanControlCore {
     private let hardware: FanHardware
     private let clock: () -> ContinuousClock.Instant
     private let thermal: () -> ProcessInfo.ThermalState
+    private let wait: () -> Void
     private var owner: UUID?
     private var touched = Set<Int>()
     private var targets = [Int]()
@@ -31,7 +32,9 @@ final class FanControlCore {
     var controlling: Bool { !touched.isEmpty }
 
     init(hardware: FanHardware, clock: @escaping () -> ContinuousClock.Instant = { .now },
-         thermal: @escaping () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }) {
+         thermal: @escaping () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState },
+         wait: @escaping () -> Void = { Thread.sleep(forTimeInterval: 0.08) }) {
+        self.wait = wait
         self.hardware = hardware
         self.clock = clock
         self.thermal = thermal
@@ -127,8 +130,43 @@ final class FanControlCore {
         return false
     }
 
+    static func manualMask(_ fans: [FanSample]) -> Int32? {
+        guard fans.map(\.index) == [0, 1], fans.allSatisfy({ $0.mode == 0 || $0.mode == 1 }) else { return nil }
+        return Int32(fans[0].mode | (fans[1].mode << 1))
+    }
+
+    // 仅在用户确认后执行一次。未知来源的手动模式不会成为本服务的调速会话。
+    func recover(mask: Int32) -> FanResult {
+        guard (1...3).contains(mask) else { return .range }
+        guard owner == nil, !controlling else { return .occupied }
+        guard let fans = hardware.fanSamples(), let current = Self.manualMask(fans) else { return .unsupported }
+        guard current == mask || current == 0 else { return .moved }
+        for fan in fans where fan.mode == 1 {
+            _ = hardware.setManual(false, index: fan.index)
+        }
+        return unconfirmed([0, 1]).isEmpty ? .restored : .restoreFailed
+    }
+
+    // 硬件回读可能滞后。只在独立服务的串行队列短暂等待，不阻塞应用界面。
+    private func unconfirmed(_ indices: Set<Int>) -> Set<Int> {
+        guard !indices.isEmpty else { return [] }
+        var stable = [Int: Int]()
+        for attempt in 0..<6 {
+            if attempt > 0 { wait() }
+            for i in indices {
+                stable[i] = hardware.fanMode(i) == 0 ? stable[i, default: 0] + 1 : 0
+            }
+            if indices.allSatisfy({ stable[$0, default: 0] >= 3 }) { return [] }
+        }
+        return indices.filter { stable[$0, default: 0] < 3 }
+    }
+
     @discardableResult func disconnect(_ client: UUID) -> FanResult {
-        guard owner == client else { return owner == nil ? .restored : .occupied }
+        guard let owner else {
+            guard let fans = hardware.fanSamples(), let mask = Self.manualMask(fans) else { return .unsupported }
+            return mask == 0 ? .restored : .occupied
+        }
+        guard owner == client else { return .occupied }
         return release(.restored)
     }
 
@@ -138,8 +176,8 @@ final class FanControlCore {
         // 不覆盖未接管的风扇。只有逐只读回自动模式，才能宣告已恢复。
         for i in touched.sorted() {
             _ = hardware.setManual(false, index: i)
-            if hardware.fanMode(i) == 0 { touched.remove(i) }
         }
+        touched = unconfirmed(touched)
         guard touched.isEmpty else { return .restoreFailed }
         owner = nil
         targets = []

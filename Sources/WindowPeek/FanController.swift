@@ -5,6 +5,9 @@ import ServiceManagement
 final class FanController: ObservableObject {
     @Published private(set) var samples = [FanSample]()
     @Published private(set) var availability: SMAppService.Status = .notRegistered
+    @Published private(set) var legacyHelper = false
+    @Published private(set) var probeFailed = false
+    var canRefreshHelper: Bool { legacyHelper || probeFailed }
     @Published private(set) var active = false
     @Published private(set) var busy = false
     @Published private(set) var message: String?
@@ -14,6 +17,7 @@ final class FanController: ObservableObject {
 
     private let service = SMAppService.daemon(plistName: FanIPC.helper + ".plist")
     private var connection: NSXPCConnection?
+    private var refreshingHelper = false
     private var pulse: Timer?
     private var timeout: DispatchWorkItem?
     private var request = 0
@@ -22,7 +26,7 @@ final class FanController: ObservableObject {
     func update(_ fans: [FanSample]?) {
         samples = fans ?? []
         checkStatus()
-        if (active || busy) && (!supported || availability != .enabled) {
+        if !refreshingHelper && (active || busy) && (!supported || availability != .enabled) {
             end("调速条件发生变化，已断开连接。请核实风扇是否恢复系统自动。")
         }
     }
@@ -31,7 +35,11 @@ final class FanController: ObservableObject {
         let status = service.status
         if availability != status {
             availability = status
-            if status == .enabled { message = nil }
+            if status == .enabled || status == .requiresApproval { message = nil }
+            if status != .enabled {
+                probeFailed = false
+                legacyHelper = false
+            }
         }
     }
 
@@ -59,13 +67,54 @@ final class FanController: ObservableObject {
 
     func unregister() {
         guard !busy, !active, connection == nil,
-              service.status == .requiresApproval || (supported && samples.allSatisfy({ $0.mode == 0 })) else {
+              FanControlCore.manualMask(samples) == 0 else {
             message = "请先恢复系统自动调速。"
             return
         }
         do { try service.unregister(); message = nil }
         catch { message = "无法取消调速服务。\(error.localizedDescription)" }
         checkStatus()
+    }
+
+    // 旧服务可能还驻留在内存里。仅在握手失败且用户同意后更新，不重放原请求。
+    func refreshHelper() {
+        checkStatus()
+        guard canRefreshHelper, !active, !busy, connection == nil, availability == .enabled else { return }
+        guard FanIPC.bundledHelperIsValid(in: Bundle.main.bundleURL) else {
+            message = "无法验证调速服务签名，请重新安装林夕。"
+            return
+        }
+        refreshingHelper = true
+        busy = true
+        message = nil
+        Task { @MainActor in
+            defer {
+                refreshingHelper = false
+                busy = false
+                checkStatus()
+                onRefresh?()
+            }
+            do {
+                try await service.unregister()
+                // 系统可能稍后才移除旧的启动约束。等注销稳定后再注册，不能把短暂的 enabled 当作可用。
+                try await Task.sleep(for: .seconds(2))
+                guard service.status == .notRegistered || service.status == .notFound else {
+                    message = "系统尚未完成注销，请稍后核对调速服务。"
+                    return
+                }
+                legacyHelper = false
+                probeFailed = false
+                try service.register()
+            } catch {
+                switch service.status {
+                case .requiresApproval: break
+                case .notRegistered, .notFound:
+                    message = "调速服务尚未注册，请点「授权调速服务」继续。"
+                default:
+                    message = "无法更新调速服务。\(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     func openApproval() { SMAppService.openSystemSettingsLoginItems() }
@@ -102,13 +151,40 @@ final class FanController: ObservableObject {
             message = "请在硬件范围内设置。首次调速请把目标提高到当前转速以上。"
             return
         }
-        guard connect() else { return }
+        guard active || FanControlCore.manualMask(samples) == 0 else {
+            message = "检测到手动模式，请先恢复系统自动。"
+            return
+        }
+        begin(.set(targets))
+    }
+
+    func recover(mask: Int32) {
+        checkStatus()
+        guard !active, !busy, availability == .enabled, connection == nil else { return }
+        guard mask != 0, FanControlCore.manualMask(samples) == mask else {
+            message = "风扇模式已变化，请重新确认。"
+            return
+        }
+        begin(.recover(mask))
+    }
+
+    // 只验证连接和版本，不创建调速会话，不发送任何模式或目标。
+    func checkHelper() {
+        checkStatus()
+        guard availability == .enabled, !busy, !active, connection == nil, connect() else { return }
         message = nil
-        send(.set(targets))
+        send(.probe(nil))
+    }
+
+    private func begin(_ action: Action) {
+        let first = connection == nil
+        guard !legacyHelper, !refreshingHelper, connect() else { return }
+        message = nil
+        send(first ? .probe(action) : action)
     }
 
     func restore() {
-        guard connection != nil else { return }
+        guard active, !busy, connection != nil else { return }
         send(.restore)
     }
 
@@ -118,7 +194,10 @@ final class FanController: ObservableObject {
         samples = []
     }
 
-    private enum Action { case set([Int]), heartbeat, restore }
+    private enum Action {
+        indirect case probe(Action?)
+        case set([Int]), heartbeat, restore, recover(Int32)
+    }
 
     private func send(_ action: Action) {
         guard let connection else { return }
@@ -126,12 +205,17 @@ final class FanController: ObservableObject {
         let ticket = request
         switch action {
         case .heartbeat: break
-        case .set, .restore: busy = true
+        case .probe, .set, .restore, .recover: busy = true
         }
         timeout?.cancel()
         let fail = DispatchWorkItem { [weak self] in
             guard let self, self.request == ticket else { return }
-            self.end("调速服务没有回应。请核对后台服务和风扇模式。")
+            if case .probe = action {
+                self.end("调速服务未响应。请检查后台授权后重试，若仍失败可在设置中更新调速服务。")
+                self.probeFailed = true
+            } else {
+                self.end("调速服务没有回应。请核对后台服务和风扇模式。")
+            }
         }
         timeout = fail
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: fail)
@@ -149,13 +233,33 @@ final class FanController: ObservableObject {
                 self.timeout = nil
                 self.busy = false
                 let result = FanResult(rawValue: code) ?? .hardware
+                if case .probe(let next) = action {
+                    self.probeFailed = false
+                    if result == .ready {
+                        self.legacyHelper = false
+                        if let next { self.send(next) }
+                        else { self.end("调速服务连接正常。") }
+                    } else if result == .occupied {
+                        self.handle(result)
+                    } else {
+                        self.end(nil)
+                        self.legacyHelper = true
+                    }
+                    return
+                }
+                if case .recover = action, result == .restoreFailed || result == .moved {
+                    self.end(result == .moved ? "风扇模式已变化，请重新确认。"
+                             : "未确认已恢复系统自动。请退出其他调速工具后重试，若仍失败请重启 Mac。")
+                    return
+                }
                 self.handle(result)
                 if case .set = action, result == .applied { self.onRefresh?() }
             }
         }
         switch action {
         case .set(let values): remote.apply(left: Int32(values[0]), right: Int32(values[1]), reply: reply)
-        case .heartbeat: remote.heartbeat(reply: reply)
+        case .heartbeat, .probe: remote.heartbeat(reply: reply)
+        case .recover(let mask): remote.recover(mask: mask, reply: reply)
         case .restore: remote.restore(reply: reply)
         }
     }
@@ -179,7 +283,8 @@ final class FanController: ObservableObject {
         case .range:
             if !active { end(nil) }
             message = "当前转速已变化，请提高目标转速再试。"
-        case .occupied: end("已有其他应用在调速，请先恢复系统自动。")
+        case .ready: end("调速服务响应异常，请重试。")
+        case .occupied: end("调速服务正忙或风扇仍处于手动模式，请稍后核对。")
         case .hot: end("温度偏高或温度读数不完整，已停止手动调速。")
         case .expired: end("连接超时，调速已停止。")
         case .unsupported: end("此设备未提供可用的调速接口。")
@@ -202,7 +307,7 @@ final class FanController: ObservableObject {
         let link = connection
         connection = nil
         link?.invalidate()
-        busy = false
+        busy = refreshingHelper
         active = false
         message = reason
         if link != nil { onRefresh?() }

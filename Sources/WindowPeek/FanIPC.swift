@@ -2,10 +2,11 @@ import Foundation
 import Security
 import CryptoKit
 
-// 仅交换两个转速和固定状态码。服务端不接受任意键名、路径、命令或其他控制值。
+// 仅交换两个转速、恢复范围和固定状态码。服务端不接受任意键名、路径、命令或其他控制值。
 @objc(LinxiFanService) protocol FanService: NSObjectProtocol {
     func apply(left: Int32, right: Int32, reply: @escaping (Int32) -> Void)
     func heartbeat(reply: @escaping (Int32) -> Void)
+    func recover(mask: Int32, reply: @escaping (Int32) -> Void)
     func restore(reply: @escaping (Int32) -> Void)
 }
 
