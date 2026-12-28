@@ -1,0 +1,347 @@
+"""WindowPeek 正式版发布。仅依赖 macOS、Xcode 命令行工具及 gh。"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+REPO = "xialijun0110-droid/WindowPeek"
+URL = "https://github.com/" + REPO
+FEED = URL + "/releases/latest/download/appcast.xml"
+PLIST = "Resources/Info.plist"
+START, END = "<!-- release:start -->", "<!-- release:end -->"
+ARCHS = ("arm64", "x86_64")
+SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def output(*args, **kwargs):
+    return subprocess.check_output(args, text=True, **kwargs).strip()
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def remote_read(*args, binary=False):
+    # 只重试只读请求。创建草稿、推送和公开发布的响应丢失时不能盲目重发。
+    for attempt in range(3):
+        try:
+            data = subprocess.check_output(args)
+            return data if binary else data.decode().strip()
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def version_tuple(value):
+    require(re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value),
+            "请使用三段数字正式版本号，例如 1.2.0")
+    return tuple(map(int, value.split(".")))
+
+
+def update_info(path, version):
+    # 只改这两个值，保留 Info.plist 的排版以及包括更新公钥在内的所有其他配置。
+    raw = path.read_text()
+    info = plistlib.loads(raw.encode())
+    previous = info["CFBundleShortVersionString"]
+    require(version_tuple(version) > version_tuple(previous), f"版本号必须高于 {previous}")
+    require(info["SUFeedURL"] == FEED, "应用的更新地址与发布仓库不匹配")
+    info["CFBundleShortVersionString"] = version
+    info["CFBundleVersion"] = str(int(info["CFBundleVersion"]) + 1)
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        raw, count = re.subn(rf"(<key>{key}</key>\s*<string>)[^<]*", r"\g<1>" + info[key], raw)
+        require(count == 1, f"无法唯一定位 {key}")
+    require(plistlib.loads(raw.encode()) == info, "版本信息写入校验失败")
+    path.write_text(raw)
+    return previous, info
+
+
+def check_feed(feed, info, dmg, link):
+    channel = ET.parse(feed).find("channel")
+    require(channel is not None and len(channel.findall("item")) == 1, "更新清单应只包含本次发布")
+    item = channel.find("item")
+    expected = {"version": "CFBundleVersion", "shortVersionString": "CFBundleShortVersionString",
+                "minimumSystemVersion": "LSMinimumSystemVersion"}
+    require(channel.findtext(SPARKLE + "bundleIdentifier") == info["CFBundleIdentifier"],
+            "更新清单的应用标识不匹配")
+    for name, key in expected.items():
+        require(item.findtext(SPARKLE + name) == info[key], f"更新清单中的 {name} 不匹配")
+    files = item.findall("enclosure")
+    require(len(files) == 1 and files[0].get("url") == link
+            and files[0].get("length") == str(dmg.stat().st_size)
+            and files[0].get(SPARKLE + "edSignature"), "安装包链接、长度或签名不匹配")
+
+
+def requirement(hashes):
+    require(len(hashes) == len(ARCHS) and len(set(hashes)) == len(ARCHS)
+            and all(re.fullmatch("[a-f0-9]{40}", h) for h in hashes), "两种架构的 CDHash 不完整")
+    return " or ".join(f'cdhash H"{h}"' for h in hashes)
+
+
+def inspect_dmg(dmg, info, mount):
+    # 从将要上传的实际 DMG 读取签名，不依赖构建目录中的散装应用。
+    run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
+    try:
+        app = mount / "WindowPeek.app"
+        require(app.is_dir() and not app.is_symlink(), "磁盘映像中缺少 WindowPeek.app")
+        require(plistlib.loads((app / "Contents/Info.plist").read_bytes()) == info, "应用版本或配置不一致")
+        require(set(output("lipo", "-archs", app / "Contents/MacOS/WindowPeek").split()) == set(ARCHS),
+                "需要同时包含 Apple 芯片和 Intel 架构")
+        hashes = []
+        for arch in ARCHS:
+            details = output("/usr/bin/codesign", "-d", "--verbose=4", "--arch", arch, app,
+                             stderr=subprocess.STDOUT)
+            match = re.search(r"^CDHash=(\w+)$", details, re.M)
+            require(match, f"无法读取 {arch} 签名")
+            hashes.append(match[1])
+        rule = requirement(hashes)
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", "-R=" + rule, app)
+        return rule
+    finally:
+        run("hdiutil", "detach", mount)
+
+
+def download_url(version):
+    return f"{URL}/releases/download/v{version}/WindowPeek-{version}.dmg"
+
+
+def installation(version, rule, identity, notarized):
+    link = download_url(version)
+    text = f"""**[下载 WindowPeek {version}]({link})** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256]({URL}/releases/tag/v{version})
+
+## 安装
+
+1. 打开下载的 DMG，将 **WindowPeek** 拖入「应用程序」，然后推出安装盘。
+2. 在「应用程序」里双击 **WindowPeek**。{'' if notarized else '如果看到“Apple 无法验证”，按下方说明处理。'}
+3. 在 WindowPeek 设置中按需开启「屏幕录制」以显示缩略图，开启「辅助功能」以切换到指定窗口。若权限未生效，退出并重新打开应用。"""
+    if notarized:
+        return text
+    command = ('(app=/Applications/WindowPeek.app; [ ! -L "$app" ] && /usr/bin/codesign --verify '
+               f'--deep --strict --all-architectures -R={shlex.quote(rule)} "$app" && '
+               '/usr/bin/xattr -drs com.apple.quarantine "$app")')
+    template = Path(__file__).with_name("first-open.md.in").read_text()
+    signing = "使用本地签名，尚未获得 Apple Developer ID 签名和公证" if identity == "-" else "尚未经过 Apple 公证"
+    first_open = template.format(version=version, url=URL, command=command, signing=signing).strip()
+    require(first_open.count(command) == 1, "首次打开说明必须包含唯一的校验命令")
+    return text + "\n\n" + first_open
+
+
+def replace_installation(readme, block):
+    require(readme.count(START) == readme.count(END) == 1 and readme.index(START) < readme.index(END),
+            "README 中的发布区标记缺失或重复")
+    return readme.split(START)[0] + START + "\n" + block + "\n" + END + readme.split(END)[1]
+
+
+def clean_head():
+    require(output("git", "branch", "--show-current") == "main", "请在 main 分支发布")
+    require(not output("git", "status", "--porcelain"), "存在未提交的修改，请先检查工作区")
+    return output("git", "rev-parse", "HEAD")
+
+
+class GitHub:
+    def __init__(self):
+        # 支持仅为当前仓库配置独立的 GitHub CLI，不在仓库中保存凭据。
+        def setting(key, default=""):
+            return output("git", "config", "--local", "--default", default, "--get", "windowpeek." + key)
+
+        self.gh = setting("gh", "gh")
+        config = setting("ghConfigDir")
+        if config:
+            os.environ["GH_CONFIG_DIR"] = config
+        os.environ.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")
+        allowed = {URL, URL + ".git", f"git@github.com:{REPO}.git"}
+        for flags in ([], ["--push"]):
+            require(output("git", "remote", "get-url", *flags, "--all", "origin") in allowed,
+                    "origin 必须指向 " + URL)
+        self.git = ["git", "-c", "credential.helper=", "-c",
+                    "credential.helper=!" + shlex.quote(self.gh) + " auth git-credential"]
+        user = json.loads(remote_read(self.gh, "api", "user"))
+        self.author = user["login"]
+        self.email = f"{user['id']}+{self.author}@users.noreply.github.com"
+
+    def api(self, path):
+        return json.loads(remote_read(self.gh, "api", f"repos/{REPO}/{path}"))
+
+    def refs(self, tag):
+        lines = remote_read(*self.git, "ls-remote", "origin", "refs/heads/main", "refs/tags/" + tag)
+        return {ref: sha for sha, ref in (line.split() for line in lines.splitlines())}
+
+    def releases(self, tag):
+        # 按 ID 复核草稿，避免同名的历史记录被覆盖。
+        rows = remote_read(self.gh, "api", f"repos/{REPO}/releases?per_page=100", "--paginate",
+                      "--jq", ".[] | [.id,.tag_name] | @tsv")
+        return [int(i) for i, name in (row.split("\t", 1) for row in rows.splitlines()) if name == tag]
+
+    def preflight(self, tag, previous, base, info):
+        refs = self.refs(tag)
+        require("refs/heads/main" in refs and "refs/tags/" + tag not in refs and not self.releases(tag),
+                "远端缺少 main，或该版本已存在标签、草稿或 Release")
+        run("git", "merge-base", "--is-ancestor", refs["refs/heads/main"], base)
+        require(self.api("releases/latest")["tag_name"] == "v" + previous,
+                "上一正式版与本地版本号不一致，请先同步 main")
+        previous_info = self.api(f"contents/{PLIST}?ref=v{previous}")
+        old = plistlib.loads(base64.b64decode(previous_info["content"]))
+        require(int(old["CFBundleVersion"]) < int(info["CFBundleVersion"]), "构建号必须高于上一正式版")
+        for key in ("CFBundleIdentifier", "SUPublicEDKey", "SUFeedURL"):
+            require(old[key] == info[key], f"{key} 已变更，请先核对升级兼容性")
+        return refs
+
+    def check_release(self, release, release_id, tag, notes, files, draft):
+        require(release["id"] == release_id and release["tag_name"] == tag
+                and release["draft"] == draft and not release["prerelease"]
+                and release["body"].replace("\r\n", "\n").strip() == notes.strip(),
+                "GitHub 版本、状态或发布说明不一致")
+        assets = release["assets"]
+        require(len(assets) == len(files) and {a["name"] for a in assets} == set(files),
+                "GitHub 附件清单不匹配")
+        for asset in assets:
+            file = files[asset["name"]]
+            require(asset["state"] == "uploaded" and asset["size"] == file.stat().st_size,
+                    f"{file.name} 上传不完整")
+            if draft:
+                data = remote_read(self.gh, "api", f"repos/{REPO}/releases/assets/{asset['id']}",
+                                   "-H", "Accept: application/octet-stream", binary=True)
+                require(data == file.read_bytes(), f"草稿附件 {file.name} 与构建产物不一致")
+
+    def verify_readme(self, ref, expected):
+        for attempt in range(4):
+            try:
+                if base64.b64decode(self.api("readme?ref=" + ref)["content"]) == expected:
+                    return
+            except subprocess.CalledProcessError:
+                if attempt == 3:
+                    raise
+            if attempt < 3:
+                time.sleep(2 ** attempt)
+        raise ValueError(f"GitHub 的 {ref} README 与预览不符")
+
+    def publish(self, source, base, refs, tag, notes, files):
+        run("git", "-C", source, "-c", "user.name=" + self.author, "-c", "user.email=" + self.email,
+            "commit", "--only", "-m", "Release WindowPeek " + tag, "--", PLIST, "README.md")
+        commit = output("git", "-C", source, "rev-parse", "HEAD")
+        require(not output("git", "-C", source, "status", "--porcelain"), "临时源码存在其他变更")
+        require(clean_head() == base and self.refs(tag) == refs and not self.releases(tag),
+                "构建期间本地或远端状态发生变化，已停止")
+        print("创建草稿并逐字节复核附件…", flush=True)
+        run(self.gh, "release", "create", tag, *files.values(), "--repo", REPO, "--draft", "--target", "main",
+            "--title", "WindowPeek " + tag[1:], "--notes-file", notes)
+        ids = self.releases(tag)
+        require(len(ids) == 1, "无法定位本次创建的唯一草稿")
+        rid = ids[0]
+        path = f"releases/{rid}"
+        print(f"草稿 ID {rid}，若中断请先检查 {URL}/releases 和标签 {tag}。", flush=True)
+        self.check_release(self.api(path), rid, tag, notes.read_text(), files, True)
+        require(clean_head() == base and self.refs(tag) == refs, "上传期间代码或标签发生变化")
+        # 先固定发布源码，等公开下载可用后再更新 main，避免首页提前指向草稿。
+        run(*self.git, "push", "origin", f"{commit}:refs/tags/{tag}")
+        expected = {**refs, "refs/tags/" + tag: commit}
+        require(self.refs(tag) == expected, "上传标签期间远端分支或标签发生变化")
+        run("git", "tag", tag, commit)
+        readme = (source / "README.md").read_bytes()
+        self.verify_readme(commit, readme)
+        require(clean_head() == base, "本地分支已变更，请检查草稿")
+        print(f"将草稿 {rid} 发布为正式版，并复查公开下载…", flush=True)
+        run(self.gh, "api", f"repos/{REPO}/{path}", "--method", "PATCH", "--silent",
+            "-F", "draft=false", "-f", "make_latest=true")
+        for attempt in range(4):
+            try:
+                self.check_release(self.api("releases/latest"), rid, tag, notes.read_text(), files, False)
+                for name, file in files.items():
+                    link = FEED if name == "appcast.xml" else download_url(tag[1:])
+                    dest = file.with_suffix(".download")
+                    run("curl", "--proto", "=https", "--proto-redir", "=https", "--fail", "--location",
+                        "--silent", "--show-error", "--max-time", "90", "-o", dest, link)
+                    require(dest.read_bytes() == file.read_bytes(), f"公开下载的 {name} 校验失败")
+                break
+            except (ValueError, subprocess.CalledProcessError):
+                if attempt == 3:
+                    print("已请求公开发布，但公开下载未通过复核，请立即检查 Release。", file=sys.stderr)
+                    raise
+                time.sleep(2 ** attempt)
+
+        print(f"公开下载已通过校验，正在将 main 快进至 {tag}…", flush=True)
+        require(self.refs(tag) == expected and clean_head() == base,
+                "发布期间分支已变化，请核对正式版标签并手动合入版本提交")
+        run(*self.git, "push", "origin", f"{commit}:refs/heads/main")
+        run("git", "merge", "--ff-only", commit)
+        self.verify_readme("main", readme)
+        print("已发布并通过校验：" + URL + "/releases/tag/" + tag)
+
+
+def release(args):
+    version_tuple(args.version)
+    tag = "v" + args.version
+    base = clean_head()
+    require(not output("git", "tag", "--list", tag), f"本地标签 {tag} 已存在")
+    with tempfile.TemporaryDirectory(prefix="WindowPeek-", suffix=".noindex") as tmp:
+        source, artifacts = Path(tmp) / "source", Path(tmp) / "dist"
+        run("git", "worktree", "add", "--quiet", "--detach", source, base)
+        try:
+            previous, info = update_info(source / PLIST, args.version)
+            notes = (args.notes_file.read_text().strip() if args.notes_file else
+                     f"[查看自 {previous} 以来的代码变更]({URL}/compare/v{previous}...{tag})")
+            require(notes, "更新说明为空")
+            if not args.dry_run:
+                github = GitHub()
+                refs = github.preflight(tag, previous, base, info)
+
+            env = dict(os.environ, SIGN_UPDATES="1")
+            if args.dry_run:
+                env.update(SIGN_UPDATES="0", CODE_SIGN_IDENTITY="-", NOTARY_PROFILE="")
+            if env.get("SPARKLE_ARCHIVE"):
+                env["SPARKLE_ARCHIVE"] = str(Path(env["SPARKLE_ARCHIVE"]).resolve())
+            print(f"构建 {tag}，构建号 {info['CFBundleVersion']}…", flush=True)
+            run("./build.sh", artifacts, cwd=source, env=env)
+            dmg = artifacts / f"WindowPeek-{args.version}.dmg"
+            feed = artifacts / "appcast.xml"
+            if not args.dry_run:
+                check_feed(feed, info, dmg, download_url(args.version))
+            rule = inspect_dmg(dmg, info, Path(tmp) / "mounted")
+            # build.sh 已在公证流程末尾验证 stapler 票据，失败时不会导出 DMG。
+            block = installation(args.version, rule, env.get("CODE_SIGN_IDENTITY") or "-",
+                                 bool(env.get("NOTARY_PROFILE")))
+            readme = source / "README.md"
+            readme.write_text(replace_installation(readme.read_text(), block))
+            digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
+            body = Path(tmp) / "notes.md"
+            body.write_text(f"{block}\n\nDMG SHA-256 为 `{digest}`。\n\n## 本次更新\n\n{notes}\n\n"
+                            f"限非商业使用。修改和再分发须保留版权及[许可声明]({URL}/blob/{tag}/LICENSE)。"
+                            "Sparkle 适用其随附许可证。\n")
+            if args.dry_run:
+                print("以下为本机预演，未签署 Sparkle 更新，未推送或发布。预演校验值不可用于正式包。")
+                print(body.read_text())
+                return
+            github.publish(source, base, refs, tag, body, {dmg.name: dmg, feed.name: feed})
+        finally:
+            # 仅移除本次创建的临时工作树，绝不清理当前项目中的用户文件。
+            run("git", "worktree", "remove", "--force", source)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(prog="./release.sh", description="构建并发布 WindowPeek 正式版")
+    parser.add_argument("version", help="新版本号，例如 1.2.0")
+    parser.add_argument("--dry-run", action="store_true", help="本机试打包，不签署更新或访问 GitHub 发布接口")
+    parser.add_argument("--notes-file", type=Path, help="公开发布的 Markdown 更新说明")
+    options = parser.parse_args()
+    try:
+        release(options)
+    except (OSError, ValueError, KeyError, ET.ParseError, subprocess.CalledProcessError) as error:
+        print(f"流程中止：{error}", file=sys.stderr)
+        if not options.dry_run:
+            print("如已开始上传，请检查 GitHub 草稿、分支和标签。已有版本不会被自动覆盖。", file=sys.stderr)
+        sys.exit(1)

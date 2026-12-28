@@ -19,6 +19,14 @@ if [[ -e "$out/$name" || -e "$out/appcast.xml" ]]; then
     echo "该目录已有发布文件，请指定新目录。" >&2
     exit 1
 fi
+identity="${CODE_SIGN_IDENTITY:--}"
+if [[ -n "${NOTARY_PROFILE:-}" && "$identity" == "-" ]]; then
+    echo "公证需要 Developer ID Application 签名，请设置 CODE_SIGN_IDENTITY。" >&2
+    exit 1
+fi
+if [[ -z "${NOTARY_PROFILE:-}" ]]; then
+    echo "此安装包未经过 Apple 公证，从网上下载后首次打开可能被 macOS 拦截。" >&2
+fi
 
 url="$(awk -F'"' '/^[[:space:]]*url: / {print $2}' Package.swift)"
 checksum="$(awk -F'"' '/^[[:space:]]*checksum: / {print $2}' Package.swift)"
@@ -55,7 +63,6 @@ for arch in arm64 x86_64; do
 done
 lipo -create "$build/arm64" "$build/x86_64" -output "$app/Contents/MacOS/WindowPeek"
 
-identity="${CODE_SIGN_IDENTITY:--}"
 if [[ "$identity" == "-" ]]; then
     # 本地签名没有 Team ID，仅本地构建需显式允许加载已校验的 Sparkle 框架。
     codesign --force --options runtime --sign - --entitlements Resources/LocalBuild.entitlements "$app"
@@ -73,6 +80,7 @@ if [[ "$identity" != "-" ]]; then
     if [[ -n "${NOTARY_PROFILE:-}" ]]; then
         xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait
         xcrun stapler staple "$dmg"
+        xcrun stapler validate "$dmg"
     fi
 fi
 hdiutil verify "$dmg"
@@ -83,9 +91,20 @@ if [[ "${SIGN_UPDATES:-0}" == 1 ]]; then
     repo="${feed%/releases/latest/download/appcast.xml}"
     "$bin/generate_appcast" --account "$account" --maximum-deltas 0 \
         --download-url-prefix "$repo/releases/download/v$version/" --link "$repo" "$build/release"
-    "$bin/sign_update" --account "$account" --verify "$build/release/appcast.xml"
-    cp "$build/release/appcast.xml" "$out/"
+    appcast="$build/release/appcast.xml"
+    "$bin/sign_update" --account "$account" --verify "$appcast"
+    # 清单自身的签名不代表其中的安装包签名与最终 DMG 一致。本次仅发布一个完整包。
+    dmgSignature="$(/usr/bin/xmllint --nonet --xpath '
+        string(/rss/channel/item/enclosure[count(//enclosure) = 1]/@*[
+            local-name() = "edSignature" and namespace-uri() = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+        ])' "$appcast")"
+    if [[ -z "$dmgSignature" ]]; then
+        echo "更新清单应包含唯一的 enclosure 及其 Sparkle 签名，停止发布。" >&2
+        exit 1
+    fi
+    "$bin/sign_update" --account "$account" --verify "$dmg" "$dmgSignature"
+    cp "$appcast" "$out/"
 fi
+# 不额外导出 .app，避免 Spotlight 搜到各个构建目录里的副本。
 cp "$dmg" "$out/"
-ditto "$app" "$out/WindowPeek.app"
 echo "$out/$name"

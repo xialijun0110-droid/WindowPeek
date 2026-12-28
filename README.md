@@ -2,6 +2,7 @@
 
 按 **⌥ Option + Tab** 预览 Mac 上的窗口，输入标题搜索，用方向键选中窗口后按回车切换。快捷键可在菜单栏的「WindowPeek → 设置」中修改。
 
+<!-- release:start -->
 **[下载 WindowPeek 1.1.0](https://github.com/xialijun0110-droid/WindowPeek/releases/download/v1.1.0/WindowPeek-1.1.0.dmg)** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v1.1.0)
 
 ## 安装
@@ -29,9 +30,21 @@ WindowPeek 1.1.0 使用本地签名，尚未获得 Apple Developer ID 签名和�
 这行命令会检查应用是否完整，并核对 1.1.0 的代码签名哈希。只有校验通过，才会移除 WindowPeek 应用包的下载隔离标记。Mac 的全局安全检查会保持开启，应用仍未经 Apple 公证。
 
 执行成功后，回到「应用程序」双击 WindowPeek。若校验失败，请停止操作并核对下载来源和版本。若提示权限不足，请使用上面的系统设置方法，无需加 `sudo`。
+<!-- release:end -->
 
 ## 更新与许可
 
 默认每天自动检查更新，确认后才会安装并重启。也可以在菜单栏选择「检查更新…」。
 
 仅限非商业使用。修改和再分发时须保留版权及[许可声明](LICENSE)。Sparkle 适用其随附许可证。
+
+## 维护者发布
+
+在 Mac 上安装 Xcode 命令行工具和 GitHub CLI，用 `gh auth login` 登录有发布权限的账号。正式发布需要钥匙串里与应用公钥配对的 Sparkle 私钥。若使用 Developer ID 签名和公证，请同时配置 `CODE_SIGN_IDENTITY` 和 `NOTARY_PROFILE`。
+
+在干净的 `main` 分支运行，示例版本号请换成下一正式版。
+
+- `./release.sh 1.2.0 --dry-run` 在临时目录试打包、校验并预览说明，跳过 Sparkle 签名、Apple 公证和 GitHub 发布。
+- `./release.sh 1.2.0` 递增构建号，生成签名更新清单，核对 GitHub 草稿附件，推送版本标签，公开 Release 并复查下载，最后同步 `main` 和首页。可加 `--notes-file ../changes.md` 指定公开的更新说明。
+
+安装说明由发布脚本维护。修改首次打开提示请编辑 `scripts/first-open.md.in`。已通过 Apple 公证的版本会自动省略这段提示。若发布中断，请先核对远端草稿、标签和分支状态，脚本不会覆盖已有版本。
