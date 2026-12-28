@@ -15,7 +15,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let closePins = NSMenuItem()
     private let pins = PinBoard()
     private lazy var snips = SnipController(
-        onPin: { [weak self] in self?.pins.pin($0) },
+        onPin: { [weak self] image, rect in self?.pins.pin(image, at: rect) },
         onNotice: { [weak self] in self?.notify($0) }
     )
     private let checkUpdates = NSMenuItem()
@@ -45,7 +45,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidFinishLaunching(_ notification: Notification) {
         pins.onChange = { [weak self] in self?.updatePinMenu() }
         pins.onNotice = { [weak self] in self?.notify($0) }
-        pins.onSave = { [weak self] in self?.snips.savePinnedImage($0) }
+        pins.onSave = { [weak self] image, done in self?.snips.savePinnedImage(image, completion: done) }
+        pins.onChooseFile = { [weak self] done in self?.snips.choosePinImage(completion: done) }
         previews.onSuspend = { [weak self] in
             self?.panel?.dismiss()
             self?.snips.cancel()
@@ -219,7 +220,11 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func pastePin() {
-        guard !snips.isActive else { return }
+        // 截图中只贴当前选区。等待捕获或保存时，也不要误读剪贴板里的旧内容。
+        if snips.isActive {
+            snips.pinSelection()
+            return
+        }
         panel?.dismiss()
         pins.paste()
     }
@@ -256,12 +261,14 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let recorded = Shortcut(keyCode: shortcut.keyCode, modifiers: flags) {
                 settings.acceptRegistered(recorded)
             }
-        } else if snips.isActive || NSApp.modalWindow != nil {
+        } else if NSApp.modalWindow != nil {
+            return
+        } else if action == .pin {
+            pastePin()
+        } else if snips.isActive {
             return
         } else if action == .snip {
             takeScreenshot()
-        } else if action == .pin {
-            pastePin()
         } else if let panel {
             panel.move(reverse ? -1 : 1)
         } else {

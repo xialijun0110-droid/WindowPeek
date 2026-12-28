@@ -76,15 +76,19 @@ struct SnipGeometry {
 }
 
 enum SnipTool: Int, CaseIterable {
-    case rectangle, arrow, pen, text, mosaic
+    case rectangle, ellipse, line, arrow, pen, highlighter, mosaic, text, eraser
 
     var label: (String, String) {
         switch self {
         case .rectangle: return ("rectangle", "矩形")
+        case .ellipse: return ("oval", "椭圆")
+        case .line: return ("line.diagonal", "直线")
         case .arrow: return ("arrow.up.right", "箭头")
         case .pen: return ("pencil.tip", "画笔")
+        case .highlighter: return ("highlighter", "荧光笔")
         case .text: return ("textformat", "文字")
         case .mosaic: return ("checkerboard.rectangle", "马赛克")
+        case .eraser: return ("eraser", "橡皮擦，点按或拖动擦除标注")
         }
     }
 }
@@ -92,21 +96,23 @@ enum SnipTool: Int, CaseIterable {
 struct SnipMark {
     let tool: SnipTool
     let color: NSColor
+    let width: CGFloat
     let start: CGPoint
     var end: CGPoint
     var text = ""
-    var stroke: NSBezierPath?
+    private var stroke: NSBezierPath?
 
-    init(_ tool: SnipTool, color: NSColor, at point: CGPoint) {
+    init(_ tool: SnipTool, color: NSColor, at point: CGPoint, width: CGFloat = 3) {
         self.tool = tool
         self.color = color
+        self.width = tool == .highlighter ? width * 5 : width
         start = point
         end = point
-        if tool == .pen {
+        if tool == .pen || tool == .highlighter {
             stroke = NSBezierPath()
             stroke?.lineCapStyle = .round
             stroke?.lineJoinStyle = .round
-            stroke?.lineWidth = 3
+            stroke?.lineWidth = self.width
             stroke?.move(to: point)
         }
     }
@@ -119,10 +125,107 @@ struct SnipMark {
     var isVisible: Bool {
         switch tool {
         case .text: return !text.isEmpty
-        case .pen: return (stroke?.elementCount ?? 0) > 1
+        case .pen, .highlighter: return (stroke?.elementCount ?? 0) > 1
+        case .line: return start != end
         case .arrow: return hypot(end.x - start.x, end.y - start.y) >= 3
+        case .eraser: return false
         default: return !SnipGeometry.rect(from: start, to: end).isEmpty
         }
+    }
+
+    static func font(for width: CGFloat) -> NSFont { .systemFont(ofSize: 8 + width * 4, weight: .semibold) }
+
+    // 显示、导出和擦除共用同一条路径，点在空心形状内部不会误擦边框。
+    fileprivate var path: NSBezierPath? {
+        let rect = SnipGeometry.rect(from: start, to: end)
+        let path: NSBezierPath
+        switch tool {
+        case .rectangle: path = NSBezierPath(rect: rect)
+        case .ellipse: path = NSBezierPath(ovalIn: rect)
+        case .pen, .highlighter: return stroke
+        case .line, .arrow:
+            path = NSBezierPath()
+            path.lineCapStyle = .round
+            path.move(to: start)
+            path.line(to: end)
+            if tool == .arrow {
+                let angle = atan2(end.y - start.y, end.x - start.x)
+                let head = min(10 + 2 * width, hypot(end.y - start.y, end.x - start.x) * 0.45)
+                for offset in [-0.48, 0.48] {
+                    path.move(to: end)
+                    path.line(to: CGPoint(x: end.x - head * cos(angle + offset), y: end.y - head * sin(angle + offset)))
+                }
+            }
+        default: return nil
+        }
+        path.lineWidth = width
+        return path
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        switch tool {
+        case .text:
+            let size = (text as NSString).size(withAttributes: [.font: Self.font(for: width)])
+            return CGRect(origin: start, size: size).contains(point)
+        case .mosaic:
+            return SnipGeometry.rect(from: start, to: end).contains(point)
+        default:
+            let radius = width / 2 + 4
+            guard let path, path.bounds.insetBy(dx: -radius, dy: -radius).contains(point) else { return false }
+            return path.cgPath.copy(strokingWithWidth: radius * 2, lineCap: .round, lineJoin: .round, miterLimit: 1)
+                .contains(point)
+        }
+    }
+}
+
+struct SnipHistory {
+    private typealias Removal = (index: Int, mark: SnipMark)
+    private enum Edit { case add(SnipMark), erase([Removal]) }
+    private var undoStack = [Edit]()
+    private var redoStack = [Edit]()
+    private var removals = [Removal]()
+    private(set) var marks = [SnipMark]()
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    mutating func append(_ mark: SnipMark) {
+        guard mark.isVisible else { return }
+        marks.append(mark)
+        undoStack.append(.add(mark))
+        redoStack.removeAll()
+    }
+
+    mutating func erase(at point: CGPoint) {
+        guard let index = marks.lastIndex(where: { $0.contains(point) }) else { return }
+        removals.append((index, marks.remove(at: index)))
+    }
+
+    // 一次拖动只记一步，逆序插回才能保持原先的图层顺序。
+    mutating func finishErasing() {
+        guard !removals.isEmpty else { return }
+        undoStack.append(.erase(removals))
+        removals = []
+        redoStack.removeAll()
+    }
+
+    mutating func undo() {
+        guard let edit = undoStack.popLast() else { return }
+        switch edit {
+        case .add: marks.removeLast()
+        case .erase(let batch):
+            for (index, mark) in batch.reversed() { marks.insert(mark, at: index) }
+        }
+        redoStack.append(edit)
+    }
+
+    mutating func redo() {
+        guard let edit = redoStack.popLast() else { return }
+        switch edit {
+        case .add(let mark): marks.append(mark)
+        case .erase(let batch):
+            for removal in batch { marks.remove(at: removal.index) }
+        }
+        undoStack.append(edit)
     }
 }
 
@@ -190,33 +293,17 @@ struct SnipBitmap {
     }
 
     func draw(_ mark: SnipMark) {
-        let a = mark.start, b = mark.end, rect = SnipGeometry.rect(from: a, to: b)
-        mark.color.set()
         switch mark.tool {
-        case .rectangle:
-            let path = NSBezierPath(rect: rect)
-            path.lineWidth = 3
-            path.stroke()
-        case .pen:
-            mark.stroke?.stroke()
-        case .arrow:
-            let angle = atan2(b.y - a.y, b.x - a.x)
-            let head = min(16, hypot(b.y - a.y, b.x - a.x) * 0.45)
-            let arrow = NSBezierPath()
-            arrow.lineWidth = 3
-            arrow.lineCapStyle = .round
-            arrow.move(to: a)
-            arrow.line(to: b)
-            for offset in [-0.48, 0.48] {
-                arrow.move(to: b)
-                arrow.line(to: CGPoint(x: b.x - head * cos(angle + offset), y: b.y - head * sin(angle + offset)))
-            }
-            arrow.stroke()
+        case .rectangle, .ellipse, .pen, .line, .arrow, .highlighter:
+            (mark.tool == .highlighter ? mark.color.withAlphaComponent(0.4) : mark.color).setStroke()
+            mark.path?.stroke()
         case .text:
-            (mark.text as NSString).draw(at: a, withAttributes: [
-                .font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: mark.color
+            (mark.text as NSString).draw(at: mark.start, withAttributes: [
+                .font: SnipMark.font(for: mark.width), .foregroundColor: mark.color
             ])
+        case .eraser: break
         case .mosaic:
+            let rect = SnipGeometry.rect(from: mark.start, to: mark.end)
             // 只对用户选中的区域降采样，不从选区外引入颜色。失败时用实色遮挡。
             guard let px = geometry.pixelRect(rect), let source = image.cropping(to: px),
                   let small = bitmap(max(1, Int(rect.width / 12)), max(1, Int(rect.height / 12))),

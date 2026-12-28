@@ -196,7 +196,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
-    fileprivate func refresh() {
+    private func refresh() {
         let screen = CGPreflightScreenCaptureAccess()
         let accessibility = AXIsProcessTrusted()
         let login = SMAppService.mainApp.status
@@ -478,6 +478,7 @@ private struct SettingsPages: NSViewRepresentable {
 
 private final class SettingsInteraction: ObservableObject {
     @Published var previewAction: HotKeyAction = .overview
+    @Published var showingPinGuide = false
 }
 
 private struct SettingsDetail: View {
@@ -529,10 +530,6 @@ private struct SettingsDetail: View {
             case .snipping:
                 Button("从剪贴板贴图") { controller.run(.pin) }
                 Button("开始截图") { controller.run(.snip) }.buttonStyle(.borderedProminent)
-            case .general:
-                Button { controller.refresh() } label: {
-                    Label("重新检查权限", systemImage: "arrow.clockwise")
-                }
             default: EmptyView()
             }
         }
@@ -685,7 +682,7 @@ private struct SettingsDetail: View {
         case .snip:
             (title, detail, symbol, color) = ("截图", "框选区域或截取整个窗口", "viewfinder", .teal)
         case .pin:
-            (title, detail, symbol, color) = ("从剪贴板贴图", "将图片或文字置顶显示", "pin.fill", .orange)
+            (title, detail, symbol, color) = ("从剪贴板贴图", "截图时直接贴出选区，平时贴出图片或文字", "pin.fill", .orange)
         }
         return HStack(spacing: 10) {
             if compact {
@@ -819,34 +816,51 @@ private struct SettingsDetail: View {
             group { accessRow(screen: true) }
         }
         group {
-            shortcutRow(.snip, original: .defaultSnip, compact: true)
+            shortcutRow(.snip, original: .defaultSnip)
             Divider()
-            shortcutRow(.pin, original: .defaultPin, compact: true)
+            shortcutRow(.pin, original: .defaultPin)
         }
-        hint("仅在你使用「从剪贴板贴图」时读取图片或纯文字。", symbol: "lock.shield")
-        group("截图与标注") {
-            guide("选取窗口或区域", "单击窗口或拖动框选")
-            guide("像素放大镜", "框选时跟随指针显示")
-            guide("标注前微调选区", "方向键 1 像素，Shift + 方向键 10 像素")
-            guide("选择当前屏幕", "⌘ A")
-            guide("复制截图", "双击选区、回车或 ⌘ C")
-            guide("贴在屏幕上", "P 或 ⌘ P")
-            guide("保存为 PNG", "⌘ S")
-            guide("撤销标注", "⌘ Z")
-            guide("取消截图", "右键或 Esc")
+        VStack(spacing: 10) {
+            Picker("操作指南", selection: $interaction.showingPinGuide) {
+                Text("截图与标注").tag(false)
+                Text("管理贴图").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            group {
+                if interaction.showingPinGuide {
+                    guide("arrow.up.and.down.and.arrow.left.and.right", "移动与缩放", "拖动移位，滚轮或双指缩放")
+                    guide("circle.lefthalf.filled", "调节透明度", "⌥ + 滚轮")
+                    guide("lock", "锁定位置与缩放", "右键 → 锁定位置与缩放")
+                    guide("ellipsis.circle", "工具条", "右键 → 显示悬浮工具条")
+                    guide("rotate.right", "旋转、翻转与灰度", "右键 → 图像处理")
+                    guide("square.and.arrow.down", "另存为 PNG", "⌘ S")
+                    guide("eye.slash", "隐藏全部贴图", "菜单栏 → 林夕 → 隐藏全部贴图")
+                    guide("xmark", "关闭贴图", "双击或 Esc")
+                } else {
+                    guide("pin.fill", "贴在屏幕上", "点图钉、按 P 或 \(preferences.shortcut(for: .pin).label)")
+                    guide("viewfinder", "选取窗口或区域", "单击窗口、拖动框选或 ⌘ A 全屏")
+                    guide("arrowkeys", "标注前微调选区", "方向键 1 像素，按住 ⇧ 移动 10 像素")
+                    guide("eraser", "橡皮擦", "点按或拖过标注即可擦除")
+                    guide("arrow.uturn.backward", "撤销与重做", "⌘ Z 撤销，⌘ ⇧ Z 重做")
+                    guide("doc.on.doc", "复制或保存", "双击、回车或 ⌘ C 复制，⌘ S 保存")
+                    guide("xmark", "取消截图", "右键或 Esc")
+                }
+            }
         }
-        group("管理贴图") {
-            guide("移动与缩放", "拖动移动，滚轮缩放")
-            guide("调节透明度", "⌥ + 滚轮")
-            guide("更多操作", "右键点按贴图")
-            guide("关闭贴图", "双击或 Esc")
-        }
+        hint("截图在本机处理。直接贴出选区时不会读取剪贴板。", symbol: "lock.shield")
     }
 
-    private func guide(_ title: String, _ value: String) -> some View {
-        row(title, height: 34) {
+    private func guide(_ symbol: String, _ title: String, _ value: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol).frame(width: 17).foregroundStyle(secondaryInk).accessibilityHidden(true)
+            Text(title).layoutPriority(1)
+            Spacer(minLength: 4)
             Text(value).foregroundStyle(secondaryInk).multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minHeight: 32)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var about: some View {

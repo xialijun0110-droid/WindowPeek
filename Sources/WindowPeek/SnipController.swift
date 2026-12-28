@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class SnipController {
-    private let onPin: (NSImage) -> Void
+    private let onPin: (NSImage, CGRect) -> Void
     private let onNotice: (String) -> Void
     private var capture: Task<Void, Never>?
     private var panels = [SnipPanel]()
@@ -15,7 +15,7 @@ final class SnipController {
 
     var isActive: Bool { capture != nil || !panels.isEmpty || savePanel != nil }
 
-    init(onPin: @escaping (NSImage) -> Void, onNotice: @escaping (String) -> Void) {
+    init(onPin: @escaping (NSImage, CGRect) -> Void, onNotice: @escaping (String) -> Void) {
         self.onPin = onPin
         self.onNotice = onNotice
     }
@@ -138,7 +138,11 @@ final class SnipController {
 
     enum Output { case copy, pin, save }
 
-    func finish(_ bitmap: CGImage, size: CGSize, action: Output) {
+    func pinSelection() {
+        focused?.pinSelection()
+    }
+
+    func finish(_ bitmap: CGImage, rect: CGRect, action: Output) {
         guard !panels.isEmpty else { return }
         if action == .save {
             hideOverlays()
@@ -146,9 +150,9 @@ final class SnipController {
             return
         }
         cancel()
-        let image = NSImage(cgImage: bitmap, size: size)
+        let image = NSImage(cgImage: bitmap, size: rect.size)
         if action == .pin {
-            onPin(image)
+            onPin(image, rect)
         } else {
             let board = NSPasteboard.general
             board.clearContents()
@@ -156,14 +160,30 @@ final class SnipController {
         }
     }
 
-    func savePinnedImage(_ bitmap: CGImage) {
+    func choosePinImage(completion: @escaping (URL) -> Void) {
         guard !isActive else { return }
-        save(bitmap)
+        let dialog = NSOpenPanel()
+        savePanel = dialog
+        dialog.allowedContentTypes = [.png, .jpeg, .tiff, .heic, .webP]
+        dialog.prompt = "替换贴图"
+        dialog.level = .modalPanel
+        NSApp.activate()
+        dialog.begin { [weak self, weak dialog] result in
+            guard let self, let dialog, self.savePanel === dialog else { return }
+            self.savePanel = nil
+            if result == .OK, let url = dialog.url { completion(url) }
+        }
     }
 
-    private func save(_ bitmap: CGImage) {
+    func savePinnedImage(_ bitmap: CGImage, completion: @escaping (URL) -> Void) {
+        guard !isActive else { return }
+        save(bitmap, completion: completion)
+    }
+
+    private func save(_ bitmap: CGImage, completion: ((URL) -> Void)? = nil) {
         let dialog = NSSavePanel()
         savePanel = dialog
+        dialog.level = .modalPanel
         dialog.allowedContentTypes = [.png]
         dialog.canCreateDirectories = true
         let format = DateFormatter()
@@ -185,7 +205,8 @@ final class SnipController {
                     do { try (data as Data).write(to: url, options: .atomic); return true }
                     catch { return false }
                 }.value
-                if !success { self.onNotice("无法保存截图，请检查保存位置与写入权限") }
+                if success { completion?(url) }
+                else { self.onNotice("无法保存截图，请检查保存位置与写入权限") }
             }
         }
     }

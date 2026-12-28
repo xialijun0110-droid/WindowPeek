@@ -3,6 +3,61 @@ import Testing
 @testable import WindowPeek
 
 struct SnipTests {
+    @Test @MainActor func toolbarPinIsIconOnlyAndAcceptsTheFirstClick() throws {
+        _ = NSApplication.shared
+        func button(in view: NSView) -> NSButton? {
+            if let item = view as? NSButton, item.toolTip == "贴图 P" { return item }
+            return view.subviews.compactMap { button(in: $0) }.first
+        }
+        for width: CGFloat in [320, 1440] {
+            var pinned = false
+            let bar = SnipToolbar(availableWidth: width) { action in
+                if case .finish(.pin) = action { pinned = true }
+            }
+            let pin = try #require(button(in: bar))
+            #expect(pin.title.isEmpty && pin.image != nil && pin.imagePosition == .imageOnly)
+            #expect(pin.acceptsFirstMouse(for: nil))
+            #expect(bar.bounds.contains(pin.convert(pin.bounds, to: bar)))
+            pin.performClick(nil)
+            #expect(pinned)
+        }
+    }
+
+    @Test @MainActor func toolbarSelectsSpecificColorAndTextSizeWithoutCycling() throws {
+        _ = NSApplication.shared
+        func buttons(in view: NSView) -> [NSButton] {
+            if let button = view as? NSButton { return button.isHidden ? [] : [button] }
+            return view.subviews.flatMap { buttons(in: $0) }
+        }
+        var color = NSColor.systemRed
+        var width: CGFloat = 3
+        var selected: SnipToolbar.Picker?
+        let bar = SnipToolbar(availableWidth: 320) { action in
+            switch action {
+            case .options(let picker): selected = picker
+            case .color(let value): color = value
+            case .width(let value): width = value
+            default: break
+            }
+        }
+        bar.update(tool: .text, color: color, width: width, canUndo: false, canRedo: false)
+        let colors = try #require(buttons(in: bar).first { $0.toolTip == "选择标注颜色" })
+        colors.performClick(nil)
+        #expect(selected == .color)
+        bar.showPicker(.color, tool: .text, color: color, width: width)
+        let blue = try #require(buttons(in: bar).first { $0.toolTip == "蓝色" })
+        blue.performClick(nil)
+        #expect(color == .systemBlue && !bar.dismissPicker())
+        let widths = try #require(buttons(in: bar).first { $0.toolTip == "选择字号，当前 20 pt" })
+        widths.performClick(nil)
+        #expect(selected == .width)
+        bar.showPicker(.width, tool: .text, color: color, width: width)
+        let large = try #require(buttons(in: bar).first { $0.title == "28 pt" })
+        large.performClick(nil)
+        #expect(width == 5 && !bar.dismissPicker())
+        #expect(buttons(in: bar).contains { $0.toolTip == "文字" })
+    }
+
     private let geometry = SnipGeometry(size: CGSize(width: 800, height: 600), pixels: CGSize(width: 1600, height: 1200))
 
     @Test func clippedWindowOnNegativeDisplayUsesLocalBottomLeftOrigin() {
@@ -98,5 +153,59 @@ struct SnipTests {
         let output = NSBitmapImageRep(cgImage: image)
         #expect(output.colorAt(x: 90, y: 75) == output.colorAt(x: 90, y: 85))
         #expect(output.colorAt(x: 40, y: 75) != output.colorAt(x: 40, y: 85))
+    }
+
+    @Test func horizontalLineAndEllipseKeepTheirStrokeAndHollowInterior() throws {
+        let bitmap = try fixture()
+        var line = SnipMark(.line, color: .green, at: CGPoint(x: 10, y: 60), width: 5)
+        line.extend(to: CGPoint(x: 90, y: 60))
+        #expect(line.isVisible)
+        #expect(line.contains(CGPoint(x: 50, y: 60)))
+        var ellipse = SnipMark(.ellipse, color: .green, at: CGPoint(x: 30, y: 5))
+        ellipse.extend(to: CGPoint(x: 70, y: 35))
+        #expect(ellipse.contains(CGPoint(x: 50, y: 35)))
+        #expect(!ellipse.contains(CGPoint(x: 50, y: 20)))
+        let image = try #require(bitmap.crop(bitmap.geometry.bounds, marks: [line, ellipse]))
+        let rep = NSBitmapImageRep(cgImage: image)
+        #expect((rep.colorAt(x: 100, y: 44)?.greenComponent ?? 0) > 0.9)
+        #expect((rep.colorAt(x: 100, y: 90)?.greenComponent ?? 0) > 0.9)
+        #expect((rep.colorAt(x: 100, y: 120)?.blueComponent ?? 0) > 0.9)
+    }
+
+    @Test func highlighterBlendsWithUnderlyingPixels() throws {
+        let bitmap = try fixture()
+        var stroke = SnipMark(.highlighter, color: .yellow, at: CGPoint(x: 10, y: 20))
+        stroke.extend(to: CGPoint(x: 90, y: 20))
+        let image = try #require(bitmap.crop(bitmap.geometry.bounds, marks: [stroke]))
+        let rep = NSBitmapImageRep(cgImage: image)
+        let blended = try #require(rep.colorAt(x: 100, y: 120))
+        #expect(blended.greenComponent > 0.2 && blended.blueComponent > 0.2)
+        #expect((rep.colorAt(x: 100, y: 100)?.blueComponent ?? 0) > 0.9)
+    }
+
+    @Test func eraserRemovesTopmostMarkAndUndoesWholeDragInOrder() {
+        var history = SnipHistory()
+        var line = SnipMark(.line, color: .red, at: CGPoint(x: 0, y: 10))
+        line.extend(to: CGPoint(x: 100, y: 10))
+        var pen = SnipMark(.pen, color: .blue, at: CGPoint(x: 50, y: 0))
+        pen.extend(to: CGPoint(x: 50, y: 100))
+        history.append(line)
+        history.append(pen)
+        history.erase(at: CGPoint(x: 50, y: 10))
+        #expect(history.marks.map(\.tool) == [.line])
+        history.erase(at: CGPoint(x: 10, y: 10))
+        history.finishErasing()
+        #expect(history.marks.isEmpty && history.canUndo)
+        history.undo()
+        #expect(history.marks.map(\.tool) == [.line, .pen])
+        history.redo()
+        #expect(history.marks.isEmpty)
+        history.undo()
+        history.undo()
+        history.erase(at: CGPoint(x: 90, y: 100))
+        history.finishErasing()
+        #expect(history.canRedo)
+        history.append(line)
+        #expect(!history.canRedo)
     }
 }

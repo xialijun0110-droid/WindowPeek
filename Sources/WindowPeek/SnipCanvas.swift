@@ -7,22 +7,28 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     private var geometry: SnipGeometry { bitmap.geometry }
     private let windows: [CGRect]
     private var hoverRect: CGRect?
-    private(set) var selection: CGRect?
-    private var marks = [SnipMark]()
+    private(set) var selection: CGRect? {
+        // 标注坐标属于当前选区，框选范围变化后不能恢复上一次的标注。
+        didSet { if selection != oldValue { history = SnipHistory() } }
+    }
+    private var history = SnipHistory()
+    private var marks: [SnipMark] { history.marks }
     private var pending: SnipMark?
     private var magnifier: CGPoint?
     private var tool: SnipTool?
     private var editor: NSTextField?
-    private lazy var toolbar = SnipToolbar { [weak self] in self?.perform($0) }
-    private let palette: [NSColor] = [.systemRed, .systemOrange, .systemGreen, .systemBlue, .white, .black]
-    private var colorIndex = 0
-    private var color: NSColor { palette[colorIndex] }
+    private lazy var toolbar = SnipToolbar(availableWidth: bounds.width) { [weak self] in self?.perform($0) }
+    private var ink = NSColor.systemRed
+    private var highlighterColor = NSColor.systemYellow
+    private var color: NSColor { tool == .highlighter ? highlighterColor : ink }
+    private var lineWidth: CGFloat = 3
 
     private enum Drag {
         case select(CGPoint, CGRect)
         case move(CGPoint, CGRect)
         case resize(CGPoint, CGRect)
         case draw
+        case erase(CGPoint)
     }
     private var drag: Drag?
     override var acceptsFirstResponder: Bool { true }
@@ -55,10 +61,16 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
-    func cancel() { owner?.cancel() }
+    func cancel() {
+        if selection != nil, toolbar.dismissPicker() { return }
+        owner?.cancel()
+    }
     override func mouseEntered(with event: NSEvent) { hover(at: event.locationInWindow) }
     override func mouseMoved(with event: NSEvent) { hover(at: event.locationInWindow) }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func cursorUpdate(with event: NSEvent) {
+        if selection != nil, !toolbar.isHidden, toolbar.frame.contains(event.locationInWindow) { NSCursor.arrow.set() }
+        else { NSCursor.crosshair.set() }
+    }
 
     private func handles(_ rect: CGRect) -> [(unit: CGPoint, point: CGPoint)] {
         var result = [(CGPoint, CGPoint)]()
@@ -72,14 +84,21 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         guard owner?.focus(self) == true else { return }
+        if selection != nil, toolbar.dismissPicker() { return }
         commitText()
         let point = geometry.clamped(event.locationInWindow)
         if let rect = selection {
             if event.clickCount == 2, rect.contains(point), tool == nil { finish(.copy); return }
             if let tool, rect.contains(point) {
                 if tool == .text { beginText(at: point, in: rect); return }
-                pending = SnipMark(tool, color: color, at: point)
-                drag = .draw
+                if tool == .eraser {
+                    history.erase(at: point)
+                    drag = .erase(point)
+                    needsDisplay = true
+                } else {
+                    pending = SnipMark(tool, color: color, at: point, width: lineWidth)
+                    drag = .draw
+                }
             } else if marks.isEmpty {
                 if let handle = handles(rect).first(where: { hypot(point.x - $0.point.x, point.y - $0.point.y) <= 7 }) {
                     drag = .resize(handle.unit, rect)
@@ -108,6 +127,15 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
             selection = geometry.resized(original, handle: unit, to: point)
         case .draw:
             pending?.extend(to: geometry.clamped(point, to: selection))
+        case .erase(let last):
+            let dx = point.x - last.x, dy = point.y - last.y
+            let steps = Int(ceil(hypot(dx, dy) / 5))
+            for i in 0..<steps {
+                let t = CGFloat(i + 1) / CGFloat(steps)
+                let sample = CGPoint(x: last.x + dx * t, y: last.y + dy * t)
+                if selection?.contains(sample) == true { history.erase(at: sample) }
+            }
+            drag = .erase(point)
         case nil: return
         }
         needsDisplay = true
@@ -116,7 +144,8 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) {
         guard drag != nil else { return }
         mouseDragged(with: event)
-        if let mark = pending, mark.isVisible { marks.append(mark) }
+        if let mark = pending { history.append(mark) }
+        if case .erase = drag { history.finishErasing() }
         pending = nil
         magnifier = nil
         drag = nil
@@ -127,43 +156,46 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
         needsDisplay = true
         guard let rect = selection else { return }
         if toolbar.superview == nil { addSubview(toolbar) }
-        toolbar.update(tool: tool, color: color, canUndo: !marks.isEmpty)
+        toolbar.update(tool: tool, color: color, width: lineWidth, canUndo: history.canUndo, canRedo: history.canRedo)
         toolbar.frame = geometry.toolbarFrame(for: rect, natural: toolbar.naturalSize)
         toolbar.setBoundsSize(toolbar.naturalSize)
         toolbar.isHidden = false
     }
 
     private func beginText(at point: CGPoint, in rect: CGRect) {
+        let font = SnipMark.font(for: lineWidth)
+        let height = font.pointSize + 10
         let x = min(point.x, max(rect.minX, rect.maxX - 105))
-        let y = max(rect.minY, min(point.y - 15, rect.maxY - 30))
-        let field = NSTextField(frame: CGRect(x: x, y: y, width: min(rect.maxX - x, 360), height: 30))
+        let y = max(rect.minY, min(point.y - height / 2, rect.maxY - height))
+        let field = NSTextField(frame: CGRect(x: x, y: y, width: min(rect.maxX - x, 360), height: height))
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 20, weight: .semibold)
+        field.font = font
         field.placeholderString = "输入标注"
         field.textColor = color
         field.backgroundColor = color == .black ? .white : .black.withAlphaComponent(0.72)
         field.isBezeled = false
         field.delegate = self
         editor = field
-        addSubview(field)
+        addSubview(field, positioned: .below, relativeTo: toolbar)
         window?.makeFirstResponder(field)
     }
 
     func controlTextDidEndEditing(_ obj: Notification) { commitText() }
 
-    private func commitText() {
+    private func commitText(discard: Bool = false) {
         guard let field = editor else { return }
         editor = nil
         field.delegate = nil
         let point = CGPoint(x: field.frame.minX + 2, y: field.frame.minY + 3)
-        var mark = SnipMark(.text, color: color, at: point)
-        mark.text = field.stringValue
+        var mark = SnipMark(.text, color: color, at: point, width: lineWidth)
+        // 快捷键可能早于控件结束编辑，优先读取正在输入的内容。
+        mark.text = discard ? "" : (field.currentEditor()?.string ?? field.stringValue)
         field.removeFromSuperview()
         window?.makeFirstResponder(self)
         if mark.isVisible {
-            marks.append(mark)
+            history.append(mark)
             showToolbar()
         }
     }
@@ -172,8 +204,15 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
         commitText()
         switch action {
         case .tool(let choice): tool = tool == choice ? nil : choice
-        case .color: colorIndex = (colorIndex + 1) % palette.count
-        case .undo: _ = marks.popLast()
+        case .options(let type):
+            toolbar.showPicker(type, tool: tool, color: color, width: lineWidth)
+            return
+        case .color(let value):
+            if tool == .highlighter { highlighterColor = value }
+            else { ink = value }
+        case .width(let value): lineWidth = value
+        case .undo: history.undo()
+        case .redo: history.redo()
         case .finish(let output): finish(output); return
         case .cancel: cancel(); return
         }
@@ -183,15 +222,19 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     func handleKey(_ event: NSEvent) -> Bool {
         let key = Int(event.keyCode)
         if editor != nil {
+            if key == kVK_ANSI_P, event.modifierFlags.contains(.command) {
+                pinSelection()
+                return true
+            }
             if key == kVK_Escape, (window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
-                editor?.stringValue = ""
-                commitText()
+                commitText(discard: true)
                 return true
             }
             return false
         }
         if key == kVK_Escape { cancel(); return true }
         guard drag == nil else { return true }
+        if selection != nil { toolbar.dismissPicker() }
         if key == kVK_Return || key == kVK_ANSI_KeypadEnter { finish(.copy); return true }
         if key == kVK_ANSI_P { finish(.pin); return true }
         if let rect = selection, marks.isEmpty {
@@ -206,7 +249,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
         }
         if event.modifierFlags.contains(.command) {
             switch key {
-            case kVK_ANSI_Z: perform(.undo)
+            case kVK_ANSI_Z: perform(event.modifierFlags.contains(.shift) ? .redo : .undo)
             case kVK_ANSI_C: finish(.copy)
             case kVK_ANSI_S: finish(.save)
             case kVK_ANSI_A where marks.isEmpty: selection = bounds; showToolbar()
@@ -217,12 +260,18 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
         return false
     }
 
+    func pinSelection() {
+        guard drag == nil, selection != nil else { return }
+        commitText()
+        finish(.pin)
+    }
+
     private func finish(_ action: SnipController.Output) {
         guard let rect = selection ?? hoverRect, let image = bitmap.crop(rect, marks: marks) else {
             NSSound.beep()
             return
         }
-        owner?.finish(image, size: rect.size, action: action)
+        owner?.finish(image, rect: window?.convertToScreen(rect) ?? rect, action: action)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -242,18 +291,19 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
 
         let line = NSBezierPath(rect: rect.insetBy(dx: 0.75, dy: 0.75))
         line.lineWidth = 1.5
-        NSColor.systemCyan.setStroke()
+        NSColor.systemBlue.setStroke()
         line.stroke()
         if selection != nil, tool == nil, marks.isEmpty {
             for handle in handles(rect) {
                 let box = CGRect(x: handle.point.x - 3, y: handle.point.y - 3, width: 6, height: 6)
-                NSColor.white.setFill()
-                box.fill()
-                NSColor.systemCyan.setStroke()
-                box.frame()
+                let dot = NSBezierPath(ovalIn: box)
+                NSColor.systemBlue.setFill()
+                dot.fill()
+                NSColor.white.setStroke()
+                dot.stroke()
             }
         }
-        let dimensions = "\(Int(pixels.width)) × \(Int(pixels.height))"
+        let dimensions = "\(Int(pixels.width)) × \(Int(pixels.height)) px"
         let message = selection != nil ? dimensions : dimensions + "   ·   单击选窗，拖动框选，Esc 取消"
         let label = NSAttributedString(string: message, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white
