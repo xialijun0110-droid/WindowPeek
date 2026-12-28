@@ -36,3 +36,30 @@ import Testing
     #expect(item.matches("  "))
     #expect(!item.matches("PDF"))
 }
+
+@Test func selectedAndVisiblePreviewsComeFirst() {
+    let grid = Grid(count: 30, screen: CGSize(width: 1100, height: 680), preferredWidth: 216, fixedColumns: 4)
+    let view = CGRect(origin: .zero, size: grid.viewport)
+    let order = grid.previewOrder(selected: 29, visible: view)
+    #expect(order.first == 29)
+    #expect(order.sorted() == Array(0..<30))
+    let visible = (0..<30).filter { grid.frame($0).intersects(view) }
+    #expect(Array(order.dropFirst().prefix(visible.count)) == visible)
+    let scrolled = view.offsetBy(dx: 0, dy: grid.canvas.height - view.height)
+    let bottom = grid.previewOrder(selected: 28, visible: scrolled)
+    #expect(bottom.first == 28)
+    #expect(grid.frame(bottom[1]).intersects(scrolled))
+    #expect(bottom.sorted() == Array(0..<30))
+}
+
+@Test func fastReleaseMatchesVisibleSelection() {
+    for count in [1, 2, 11, 30] {
+        let grid = Grid(count: count, screen: CGSize(width: 1512, height: 944), preferredWidth: 248, fixedColumns: 0)
+        for steps in [-31, -1, 0, 1, 2, 45] {
+            let expected = (0..<abs(steps)).reduce(0) { index, _ in
+                grid.move(from: index, horizontal: steps.signum())
+            }
+            #expect(Grid.wrapped(steps, count: count) == expected)
+        }
+    }
+}

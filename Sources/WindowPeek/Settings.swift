@@ -278,12 +278,12 @@ private struct SettingsView: View {
 
         Section("切换窗口") {
             LabeledContent("全局快捷键") {
-                Button(controller.isRecording ? "取消录入" : preferences.shortcut.label) {
+                Button(controller.isRecording ? "取消录入" : "\(preferences.shortcut.label)  ·  自定义…") {
                     if controller.isRecording { controller.stopRecording() }
                     else { controller.beginRecording() }
                 }
                 .monospacedDigit()
-                .help("点击后按下新的组合键")
+                .help("点击后按下新组合键，至少包含 ⌘、⌥、⌃ 中的一个。按 Esc 取消。")
                 Button("恢复默认") { controller.acceptRegistered(.optionTab) }
                     .disabled(preferences.shortcut == .optionTab && !controller.isRecording)
             }

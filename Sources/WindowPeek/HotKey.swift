@@ -17,6 +17,9 @@ struct Shortcut: Equatable, Codable {
         self.modifiers = flags
     }
 
+    // Shift 可临时改变切换方向。松开它不应提前确认窗口。
+    var holdModifiers: NSEvent.ModifierFlags { modifiers.subtracting(.shift) }
+
     var label: String {
         var prefix = ""
         if modifiers.contains(.control) { prefix += "⌃" }

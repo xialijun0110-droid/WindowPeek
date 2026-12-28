@@ -61,7 +61,10 @@ enum WindowList {
     // 限制并发，避免窗口较多时瞬间启动大量截图。取消后不再提交下一张。
     static func thumbnails(_ entries: [WindowEntry], width: Int,
                            deliver: @escaping @MainActor (CGWindowID, CGImage) -> Void) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        try Task.checkCancellation()
+        let content = try await SCShareableContent.excludingDesktopWindows(
+            true, onScreenWindowsOnly: entries.allSatisfy { $0.onScreen }
+        )
         try Task.checkCancellation()
         let windows = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { first, _ in first })
         var pending = entries.compactMap { item -> SCWindow? in
@@ -138,9 +141,26 @@ struct Grid {
                       y: 6 + CGFloat(row) * cell.height, width: cell.width, height: cell.height)
     }
 
+    // 不改变窗口顺序，只让反向切换时的最后一项和滚动区域内的卡片优先拿到预览。
+    func previewOrder(selected: Int, visible: CGRect) -> [Int] {
+        guard (0..<count).contains(selected) else { return [] }
+        var first = [selected]
+        var remaining: [Int] = []
+        for index in 0..<count where index != selected {
+            if frame(index).intersects(visible) { first.append(index) }
+            else { remaining.append(index) }
+        }
+        return first + remaining
+    }
+
+    static func wrapped(_ offset: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return (offset % count + count) % count
+    }
+
     func move(from index: Int, horizontal: Int = 0, vertical: Int = 0) -> Int {
         guard count > 0 else { return 0 }
-        if vertical == 0 { return ((index + horizontal) % count + count) % count }
+        if vertical == 0 { return Self.wrapped(index + horizontal, count: count) }
         let rows = (count + columns - 1) / columns
         let row = (index / columns + vertical + rows) % rows
         let range = (row * columns)..<min(count, (row + 1) * columns)

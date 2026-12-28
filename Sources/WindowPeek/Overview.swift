@@ -65,12 +65,15 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     private var grid: Grid?
     private var all: [WindowEntry] = []
     private var cards: [WindowCard] = []
+    private var cardsByID: [CGWindowID: WindowCard] = [:]
     private var icons: [pid_t: NSImage] = [:]
     private var shots: [CGWindowID: NSImage] = [:]
     private var current = 0
     private var step = 0
     private var task: Task<Void, Never>?
     private var releaseTimer: Timer?
+    private var heldModifiers: NSEvent.ModifierFlags = []
+    private var lastMove: CFTimeInterval = 0
     private var ready = false
     private var pendingReturn = false
     private var finished = false
@@ -152,9 +155,10 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         let hold = fromShortcut && preferences.holdToSwitch
         step = reverse ? -1 : (hold ? 1 : 0)
         if hold {
-            let modifiers = preferences.shortcut.modifiers.subtracting(.shift)
-            // 关注修饰键状态，松开 Tab 本身不应触发切换。
-            let timer = Timer(timeInterval: 0.025, repeats: true) { [weak self] timer in
+            let modifiers = preferences.shortcut.holdModifiers
+            heldModifiers = modifiers
+            // 正常由 flagsChanged 立即确认。面板还没成为键盘窗口时才需要轮询兜底。
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
                 guard !NSEvent.modifierFlags.isSuperset(of: modifiers) else { return }
                 timer.invalidate()
                 MainActor.assumeIsolated { self?.confirm() }
@@ -162,15 +166,18 @@ final class Overview: NSPanel, NSTextFieldDelegate {
             releaseTimer = timer
             RunLoop.main.add(timer, forMode: .common)
         }
-        task = Task { [weak self, preferences] in
+        task = Task(priority: .userInitiated) { [weak self, preferences] in
             do {
                 let items = try await WindowList.read(offscreen: preferences.includeOffscreen,
                                                       excluded: Set(preferences.excluded))
                 guard let self, !Task.isCancelled else { return }
-                let capture = CGPreflightScreenCaptureAccess()
+                if self.didRelease(NSEvent.modifierFlags) { self.pendingReturn = true }
+                let capture = !self.pendingReturn && CGPreflightScreenCaptureAccess()
                 self.display(items, capture: capture)
-                guard capture, !items.isEmpty, !self.finished else { return }
-                try await WindowList.thumbnails(items, width: Int(preferences.thumbnailWidth * 2)) { [weak self] id, image in
+                guard capture, !items.isEmpty, !self.finished, let grid = self.grid else { return }
+                let order = grid.previewOrder(selected: self.current, visible: self.canvas.visibleRect)
+                let pixels = Int(ceil(grid.cell.width * self.backingScaleFactor))
+                try await WindowList.thumbnails(order.map { items[$0] }, width: pixels) { [weak self] id, image in
                     guard let self, !self.finished else { return }
                     self.setPreview(id, NSImage(cgImage: image, size: .zero))
                 }
@@ -189,22 +196,27 @@ final class Overview: NSPanel, NSTextFieldDelegate {
 
     func setPreview(_ id: CGWindowID, _ image: NSImage) {
         shots[id] = image
-        cards.first { $0.entry.id == id }?.preview = image
+        cardsByID[id]?.preview = image
     }
 
     func display(_ items: [WindowEntry], capture: Bool, icons: [pid_t: NSImage] = [:]) {
+        // 快速点按时，窗口列表返回前可能已经松手。直接确认目标，避免构建整张网格再销毁。
+        if pendingReturn, !items.isEmpty {
+            dismiss(items[Grid.wrapped(step, count: items.count)])
+            return
+        }
         all = items
         self.icons = icons
         canCapture = capture
         ready = true
         render()
-        if pendingReturn, !cards.isEmpty { confirm(); return }
-        alphaValue = animated ? 0 : 1
+        if !cards.isEmpty, didRelease(NSEvent.modifierFlags) { confirm(); return }
+        alphaValue = animated ? 0.35 : 1
         makeKeyAndOrderFront(nil)
         makeFirstResponder(search)
         if animated {
             NSAnimationContext.runAnimationGroup {
-                $0.duration = 0.13
+                $0.duration = 0.09
                 $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 animator().alphaValue = 1
             }
@@ -232,7 +244,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         gear.frame = CGRect(x: width - 43, y: 18, width: 26, height: 26)
         hint.frame = CGRect(x: searchBox.frame.maxX + 4, y: 22, width: width - searchBox.frame.maxX - 53, height: 19)
         hint.stringValue = canCapture ? triggerLabel : "需录屏权限"
-        hint.toolTip = canCapture ? "Tab 切换，回车确认，Esc 退出" : "点击齿轮，开启屏幕录制权限"
+        hint.toolTip = canCapture ? "\(triggerLabel)，回车确认，Esc 退出" : "点击齿轮，开启屏幕录制权限"
         scroll.frame = NSRect(origin: CGPoint(x: 0, y: 54), size: layout.viewport)
         canvas.frame = NSRect(origin: .zero, size: layout.canvas)
         scroll.contentView.scroll(to: .zero)
@@ -241,9 +253,11 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         empty.stringValue = renderError ? "无法读取窗口，请稍后再试" : (all.isEmpty ? "没有可展示的窗口" : "没有匹配的窗口")
         selection.isHidden = entries.isEmpty
         cards.forEach { $0.removeFromSuperview() }
+        cardsByID.removeAll(keepingCapacity: true)
         cards = entries.enumerated().map { i, entry in
             if icons[entry.pid] == nil { icons[entry.pid] = NSRunningApplication(processIdentifier: entry.pid)?.icon }
             let card = WindowCard(entry: entry, number: i + 1, icon: icons[entry.pid], frame: layout.frame(i))
+            cardsByID[entry.id] = card
             card.preview = shots[entry.id]
             card.onHover = { [weak self] in self?.select(i) }
             card.onPick = { [weak self] close in self?.dismiss(entry, close: close) }
@@ -256,21 +270,33 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     }
 
     private func select(_ index: Int, animate: Bool = true) {
-        guard let grid, cards.indices.contains(index) else { return }
-        if cards.indices.contains(current) { cards[current].selected = false }
+        guard let grid, cards.indices.contains(index), !cards[index].selected else { return }
+        let now = CACurrentMediaTime()
+        let elapsed = now - lastMove
+        lastMove = animate ? now : 0
+        // 连按时缩短过渡，同一帧内的多次输入直接落在最后一项。
+        let duration = animate && animated && elapsed > 1.0 / 60 ? min(0.095, elapsed * 0.75) : 0
+        if cards.indices.contains(current) { cards[current].setSelected(false, duration: duration) }
         current = index
-        cards[current].selected = true
+        cards[current].setSelected(true, duration: duration)
+
         let frame = grid.frame(current).insetBy(dx: 1, dy: 0)
-        if animate && animated {
-            NSAnimationContext.runAnimationGroup {
-                $0.duration = 0.145
-                $0.timingFunction = CAMediaTimingFunction(controlPoints: 0.21, 0.74, 0.28, 1)
-                selection.animator().frame = frame
-            }
-        } else {
-            selection.frame = frame
+        let old = selection.frame
+        let layer = selection.layer
+        let origin = layer?.presentation()?.position ?? layer?.position
+        layer?.removeAnimation(forKey: "slide")
+        selection.frame = frame
+        // 选中位置立即生效。仅短距离移动做插值，换行和首尾循环不横扫整个网格。
+        if duration > 0, let layer, let origin,
+           abs(old.midX - frame.midX) <= grid.cell.width,
+           abs(old.midY - frame.midY) <= grid.cell.height {
+            let slide = CABasicAnimation(keyPath: "position")
+            slide.fromValue = NSValue(point: origin)
+            slide.duration = duration
+            slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.72, 0.32, 1)
+            layer.add(slide, forKey: "slide")
         }
-        canvas.scrollToVisible(frame)
+        if !canvas.visibleRect.contains(frame) { canvas.scrollToVisible(frame) }
     }
 
     func move(_ direction: Int, vertical: Bool = false) {
@@ -279,6 +305,10 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     }
 
     func controlTextDidChange(_ obj: Notification) { render() }
+
+    private func didRelease(_ flags: NSEvent.ModifierFlags) -> Bool {
+        !heldModifiers.isEmpty && !flags.isSuperset(of: heldModifiers)
+    }
 
     private func confirm() {
         if !ready { pendingReturn = true; return }
@@ -303,13 +333,17 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         task = nil
         releaseTimer?.invalidate()
         releaseTimer = nil
-        shots.removeAll()
-        cards.forEach { $0.preview = nil }
         orderOut(nil)
         onDismiss?(entry, close)
+        shots.removeAll()
+        cards.forEach { $0.preview = nil }
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .flagsChanged, didRelease(event.modifierFlags) {
+            confirm()
+            return
+        }
         // 组字和输入法候选由系统处理，避免数字选词或回车时误切窗口。
         guard event.type == .keyDown, (firstResponder as? NSTextView)?.hasMarkedText() != true else {
             super.sendEvent(event)

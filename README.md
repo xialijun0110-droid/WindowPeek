@@ -1,6 +1,8 @@
 # WindowPeek
 
-按 **⌥ Option + Tab** 预览 Mac 上的窗口，输入标题搜索，用方向键选中窗口后按回车切换。快捷键可在菜单栏的「WindowPeek → 设置」中修改。
+默认按 **⌥ Option + Tab** 预览 Mac 上的窗口，输入标题搜索，用方向键选中窗口后按回车切换。
+
+要换快捷键，点击菜单栏的 WindowPeek 图标，选择「设置 → 通用 → 全局快捷键」，点「自定义…」后按下新的组合键。设置会自动保存。需要松手就切换时，在「切换方式」中选「按住选择，松开切换」。
 
 <!-- release:start -->
 **[下载 WindowPeek 1.1.0](https://github.com/xialijun0110-droid/WindowPeek/releases/download/v1.1.0/WindowPeek-1.1.0.dmg)** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v1.1.0)

@@ -20,6 +20,18 @@ struct ShortcutTests {
         #expect(shortcut.label.contains("→"))
     }
 
+    @Test func customSwitchUsesRecordedModifiers() throws {
+        for keys: NSEvent.ModifierFlags in [.control, .option, .command, [.control, .option]] {
+            let shortcut = try #require(Shortcut(keyCode: UInt16(kVK_ANSI_K), modifiers: keys))
+            #expect(shortcut.holdModifiers == keys)
+            #expect(keys.union(.shift).isSuperset(of: shortcut.holdModifiers))
+            #expect(!NSEvent.ModifierFlags.shift.isSuperset(of: shortcut.holdModifiers))
+            let reverse = try #require(Shortcut(keyCode: shortcut.keyCode, modifiers: keys.union(.shift)))
+            #expect(reverse.holdModifiers == shortcut.holdModifiers)
+            #expect(reverse.label.contains("⇧"))
+        }
+    }
+
     @Test func validatesStoredShortcutsOnDecode() throws {
         let value = try #require(Shortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.option, .shift]))
         let data = try JSONEncoder().encode(value)

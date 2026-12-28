@@ -1,6 +1,16 @@
 import AppKit
 
+// 高亮、文字和关闭按钮独立绘制。快速切换时底下的缩略图和带阴影的图标保持不动。
+private final class CardLabels: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        (superview as? WindowCard)?.drawLabels()
+    }
+}
+
 final class WindowCard: NSView {
+    private let labels = CardLabels()
     let entry: WindowEntry
     private let icon: NSImage?
     private let number: Int
@@ -10,22 +20,26 @@ final class WindowCard: NSView {
     var onHover: (() -> Void)?
     var onPick: ((Bool) -> Void)?
     var preview: NSImage? { didSet { needsDisplay = true } }
-    var selected = false {
-        didSet {
-            guard oldValue != selected else { return }
-            needsDisplay = true
-            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-            // 仅做一次轻微缩放，布局与点击区域始终固定。
-            let zoom = CABasicAnimation(keyPath: "transform.scale")
-            zoom.fromValue = layer?.presentation()?.value(forKeyPath: "transform.scale") ?? (selected ? 1.0 : 1.025)
-            zoom.toValue = selected ? 1.025 : 1.0
-            zoom.duration = 0.14
-            zoom.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            zoom.isRemovedOnCompletion = false
-            zoom.fillMode = .forwards
-            layer?.add(zoom, forKey: "zoom")
+    private(set) var selected = false
+
+    func setSelected(_ value: Bool, duration: TimeInterval) {
+        guard value != selected else { return }
+        selected = value
+        labels.needsDisplay = true
+        guard duration > 0, let layer else {
+            layer?.removeAnimation(forKey: "zoom")
+            return
         }
+        let zoom = CABasicAnimation(keyPath: "transform.scale")
+        zoom.fromValue = layer.presentation()?.value(forKeyPath: "transform.scale") ?? 1.0
+        zoom.toValue = value ? 1.018 : 1.0
+        zoom.duration = duration
+        zoom.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        zoom.isRemovedOnCompletion = !value
+        zoom.fillMode = .forwards
+        layer.add(zoom, forKey: "zoom")
     }
+
     override var isFlipped: Bool { true }
 
     init(entry: WindowEntry, number: Int, icon: NSImage?, frame: NSRect) {
@@ -34,6 +48,10 @@ final class WindowCard: NSView {
         self.icon = icon
         super.init(frame: frame)
         wantsLayer = true
+        labels.frame = bounds
+        labels.autoresizingMask = [.width, .height]
+        labels.wantsLayer = true
+        addSubview(labels)
         toolTip = entry.name == entry.appName ? entry.appName : entry.appName + " · " + entry.name
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -56,10 +74,10 @@ final class WindowCard: NSView {
     override func mouseMoved(with event: NSEvent) {
         guard !hovering else { return }
         hovering = true
-        needsDisplay = true
+        labels.needsDisplay = true
         onHover?()
     }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; labels.needsDisplay = true }
     override func mouseDown(with event: NSEvent) {
         downOnClose = hovering && closeRect.contains(convert(event.locationInWindow, from: nil))
     }
@@ -96,12 +114,6 @@ final class WindowCard: NSView {
             icon?.draw(in: CGRect(x: body.midX - side/2, y: body.midY - side/2, width: side, height: side))
         }
 
-        if number <= 9 {
-            let badge = CGRect(x: body.minX + 6, y: body.maxY - 26, width: 21, height: 21)
-            (selected ? NSColor.systemBlue : .black.withAlphaComponent(0.88)).setFill()
-            NSBezierPath(roundedRect: badge, xRadius: 5.5, yRadius: 5.5).fill()
-            centered(String(number), in: badge, font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold), color: .white)
-        }
         if let icon {
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
@@ -111,6 +123,17 @@ final class WindowCard: NSView {
             shadow.set()
             icon.draw(in: CGRect(x: body.maxX - 34, y: body.maxY - 34, width: 37, height: 37))
             NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    fileprivate func drawLabels() {
+        let w = bounds.width
+        let body = CGRect(x: 8, y: 7, width: w - 16, height: bounds.height - 36)
+        if number <= 9 {
+            let badge = CGRect(x: body.minX + 6, y: body.maxY - 26, width: 21, height: 21)
+            (selected ? NSColor.systemBlue : .black.withAlphaComponent(0.88)).setFill()
+            NSBezierPath(roundedRect: badge, xRadius: 5.5, yRadius: 5.5).fill()
+            centered(String(number), in: badge, font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold), color: .white)
         }
         centered(entry.name, in: CGRect(x: 9, y: body.maxY + 1, width: w - 18, height: 23),
                  font: .systemFont(ofSize: 13, weight: selected ? .semibold : .medium), color: .labelColor)
