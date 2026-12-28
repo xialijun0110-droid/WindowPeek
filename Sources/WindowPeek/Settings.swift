@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 import ServiceManagement
+import Sparkle
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -46,6 +47,8 @@ final class Preferences: ObservableObject {
 @MainActor
 final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
     private let preferences: Preferences
+    fileprivate let updater: SPUUpdater
+    private var updateObservation: NSKeyValueObservation?
     private let changeShortcut: (Shortcut) -> String?
     private let preview: () -> Void
     private var window: NSWindow?
@@ -58,17 +61,26 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
     @Published fileprivate var loginStatus = SMAppService.Status.notRegistered
     @Published private(set) var isRecording = false
 
-    init(preferences: Preferences, changeShortcut: @escaping (Shortcut) -> String?, preview: @escaping () -> Void) {
+    init(
+        preferences: Preferences, updater: SPUUpdater,
+        changeShortcut: @escaping (Shortcut) -> String?, preview: @escaping () -> Void
+    ) {
         self.preferences = preferences
+        self.updater = updater
         self.changeShortcut = changeShortcut
         self.preview = preview
+        super.init()
+        // Sparkle 负责持久化和重排检查时间，界面只观察真实开关状态。
+        updateObservation = updater.observe(\.automaticallyChecksForUpdates, options: .prior) { [weak self] _, change in
+            if change.isPrior { self?.objectWillChange.send() }
+        }
     }
 
     func show() {
         if window == nil {
             let view = SettingsView(controller: self, preferences: preferences)
             let panel = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 540, height: 558),
+                contentRect: NSRect(x: 0, y: 0, width: 540, height: 598),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered, defer: false
             )
@@ -289,6 +301,11 @@ private struct SettingsView: View {
                     Button("打开系统设置") { SMAppService.openSystemSettingsLoginItems() }
                 }
             }
+            Toggle("自动检查更新", isOn: Binding(
+                get: { controller.updater.automaticallyChecksForUpdates },
+                set: { controller.updater.automaticallyChecksForUpdates = $0 }
+            ))
+            .help("发现新版本时提醒你，确认后安装并重启 WindowPeek。")
         }
     }
 

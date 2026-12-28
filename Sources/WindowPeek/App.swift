@@ -1,4 +1,5 @@
 import AppKit
+import Sparkle
 
 @main
 @MainActor
@@ -7,12 +8,19 @@ final class WindowPeek: NSObject, NSApplicationDelegate {
     private let hotKey = GlobalHotKey()
     private var statusItem: NSStatusItem!
     private let browse = NSMenuItem()
+    private let checkUpdates = NSMenuItem()
+    private lazy var updateController = SPUStandardUpdaterController(
+        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: self
+    )
     private var registered = false
     private var panel: Overview?
     private var toast: NSPanel?
-    private lazy var settings = SettingsController(preferences: preferences, changeShortcut: { [weak self] value in
-        self?.changeShortcut(value)
-    }, preview: { [weak self] in self?.show() })
+    private lazy var settings = SettingsController(
+        preferences: preferences,
+        updater: updateController.updater,
+        changeShortcut: { [weak self] value in self?.changeShortcut(value) },
+        preview: { [weak self] in self?.show() }
+    )
 
     static func main() {
         let app = NSApplication.shared
@@ -33,6 +41,11 @@ final class WindowPeek: NSObject, NSApplicationDelegate {
         browse.action = #selector(showFromMenu)
         menu.addItem(browse)
         menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        // 由 Sparkle 校验菜单可用状态，关闭自动检查后仍可手动检查。
+        checkUpdates.title = "检查更新…"
+        checkUpdates.target = updateController
+        checkUpdates.action = #selector(SPUStandardUpdaterController.checkForUpdates(_:))
+        menu.addItem(checkUpdates)
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 WindowPeek", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
@@ -142,5 +155,26 @@ final class WindowPeek: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self, weak note] in
             if self?.toast === note { note?.orderOut(nil); self?.toast = nil }
         }
+    }
+}
+
+extension WindowPeek: SPUStandardUserDriverDelegate {
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    // 保留 Sparkle 的安装确认框。菜单栏应用的后台对话框可能被遮住，额外提醒用户。
+    nonisolated func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+    ) {
+        guard !state.userInitiated else { return }
+        DispatchQueue.main.async {
+            self.checkUpdates.badge = .updates(count: 1)
+            if !NSApp.isActive, let screen = NSScreen.main {
+                self.notice("WindowPeek 有新版本，点菜单栏的“检查更新…”查看", screen: screen)
+            }
+        }
+    }
+
+    nonisolated func standardUserDriverWillFinishUpdateSession() {
+        DispatchQueue.main.async { self.checkUpdates.badge = nil }
     }
 }

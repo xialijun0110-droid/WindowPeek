@@ -1,31 +1,91 @@
 #!/bin/bash
-# 使用系统自带的 Swift 工具链构建通用应用及可拖放安装的磁盘映像。
+# ./build.sh [输出目录] 构建通用安装包。发布时设置 SIGN_UPDATES=1，另生成已签名的 appcast.xml。
 set -euo pipefail
 cd "$(dirname "$0")"
 out="${1:-$PWD/dist}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 build="$(mktemp -d "${TMPDIR:-/tmp}/WindowPeek.XXXXXXXX")"
+trap 'rm -rf -- "$build"' EXIT
 app="$build/Install/WindowPeek.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
-dmg="$out/WindowPeek-$version.dmg"
-if [[ -e "$dmg" ]]; then echo "输出文件已存在，请指定新目录 $dmg" >&2; exit 1; fi
-export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$build/ModuleCache}"
+mkdir -p "$app/Contents/"{MacOS,Resources,Frameworks} "$build/release"
+plistValue() { /usr/libexec/PlistBuddy -c "Print :$1" Resources/Info.plist; }
+plutil -lint Resources/Info.plist
+version="$(plistValue CFBundleShortVersionString)"
+account="$(plistValue CFBundleIdentifier)"
+name="WindowPeek-$version.dmg"
+dmg="$build/release/$name"
+if [[ -e "$out/$name" || -e "$out/appcast.xml" ]]; then
+    echo "该目录已有发布文件，请指定新目录。" >&2
+    exit 1
+fi
 
+url="$(awk -F'"' '/^[[:space:]]*url: / {print $2}' Package.swift)"
+checksum="$(awk -F'"' '/^[[:space:]]*checksum: / {print $2}' Package.swift)"
+[[ "$url" == https://github.com/sparkle-project/Sparkle/releases/download/* && "$checksum" =~ ^[0-9a-f]{64}$ ]]
+if [[ -n "${SPARKLE_ARCHIVE:-}" ]]; then
+    cp "$SPARKLE_ARCHIVE" "$build/Sparkle.zip"
+else
+    curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 "$url" -o "$build/Sparkle.zip"
+fi
+(cd "$build" && echo "$checksum  Sparkle.zip" | shasum -a 256 -c -)
+ditto -xk "$build/Sparkle.zip" "$build/sparkle"
+bin="$build/sparkle/bin"
+if [[ "${SIGN_UPDATES:-0}" == 1 ]]; then
+    # 私钥仅通过官方工具从独立的钥匙串账户获取，禁止构建时替换密钥。
+    pub="$("$bin/generate_keys" --account "$account" -p)"
+    if [[ "$pub" != "$(plistValue SUPublicEDKey)" ]]; then
+        echo "更新公钥与本机密钥不匹配，停止发布。" >&2
+        exit 1
+    fi
+fi
+
+frameworks="$app/Contents/Frameworks"
+fw="$frameworks/Sparkle.framework"
+ditto "$build/sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$fw"
+cp "$build/sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE"
+cp Resources/Info.plist "$app/Contents/"
+cp Resources/WindowPeek.icns LICENSE "$app/Contents/Resources/"
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$build/ModuleCache}"
 for arch in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -O -whole-module-optimization -module-name WindowPeek \
         -target "$arch-apple-macosx14.0" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+        -F "$frameworks" -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
         Sources/WindowPeek/*.swift -o "$build/$arch"
 done
 lipo -create "$build/arm64" "$build/x86_64" -output "$app/Contents/MacOS/WindowPeek"
-cp Resources/Info.plist "$app/Contents/"
-cp Resources/WindowPeek.icns LICENSE "$app/Contents/Resources/"
-plutil -lint "$app/Contents/Info.plist"
-codesign --force --options runtime --sign "${CODE_SIGN_IDENTITY:--}" "$app"
-codesign --verify --strict --deep "$app"
+
+identity="${CODE_SIGN_IDENTITY:--}"
+if [[ "$identity" == "-" ]]; then
+    # 本地签名没有 Team ID，仅本地构建需显式允许加载已校验的 Sparkle 框架。
+    codesign --force --options runtime --sign - --entitlements Resources/LocalBuild.entitlements "$app"
+else
+    nested="$fw/Versions/B"
+    for part in "$nested"/XPCServices/*.xpc "$nested/Autoupdate" "$nested/Updater.app" "$fw" "$app"; do
+        codesign --force --timestamp --options runtime --sign "$identity" "$part"
+    done
+fi
+codesign --verify --strict --deep --all-architectures "$app"
 ln -s /Applications "$build/Install/Applications"
 hdiutil create -volname WindowPeek -srcfolder "$build/Install" -format UDZO -fs HFS+ "$dmg"
+if [[ "$identity" != "-" ]]; then
+    codesign --timestamp --sign "$identity" -i "$account.dmg" "$dmg"
+    if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+        xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait
+        xcrun stapler staple "$dmg"
+    fi
+fi
 hdiutil verify "$dmg"
+
+# 签名后不再改动 DMG。latest 指向更新清单，安装包始终指向固定版本。
+if [[ "${SIGN_UPDATES:-0}" == 1 ]]; then
+    feed="$(plistValue SUFeedURL)"
+    repo="${feed%/releases/latest/download/appcast.xml}"
+    "$bin/generate_appcast" --account "$account" --maximum-deltas 0 \
+        --download-url-prefix "$repo/releases/download/v$version/" --link "$repo" "$build/release"
+    "$bin/sign_update" --account "$account" --verify "$build/release/appcast.xml"
+    cp "$build/release/appcast.xml" "$out/"
+fi
+cp "$dmg" "$out/"
 ditto "$app" "$out/WindowPeek.app"
-echo "$dmg"
+echo "$out/$name"
