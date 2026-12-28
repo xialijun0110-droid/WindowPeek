@@ -311,6 +311,8 @@ private struct SettingsView: View {
     let preferences: Preferences
     @ObservedObject private var selection: SettingsSelection
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var navigationHighlight
 
     init(controller: SettingsController, preferences: Preferences) {
         self.controller = controller
@@ -321,6 +323,7 @@ private struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
+                .animation(reduceMotion ? nil : .smooth(duration: 0.20), value: selection.page)
             SettingsPages(page: selection.page, controller: controller, preferences: preferences)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -382,6 +385,9 @@ private struct SettingsView: View {
                 if selected {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color.accentColor.opacity(0.16))
+                        .matchedGeometryEffect(id: "selection", in: navigationHighlight)
+                        .transition(.identity)
+                        .allowsHitTesting(false)
                 }
             }
             .contentShape(Rectangle())
@@ -414,13 +420,23 @@ private struct SettingsPages: NSViewRepresentable {
         private var pages: [SettingsPage: NSView] = [:]
         private var active: SettingsPage?
 
-        fileprivate func show(_ page: SettingsPage, controller: SettingsController, preferences: Preferences) {
+        fileprivate func show(_ page: SettingsPage, controller: SettingsController, preferences: Preferences,
+                              reduceMotion: Bool) {
+            if reduceMotion { layer?.removeAnimation(forKey: kCATransition) }
             guard active != page else { return }
+            let view = prepare(page, controller: controller, preferences: preferences)
             if let active {
                 window?.makeFirstResponder(nil)
+                // 只对容器做合成过渡。旧页立即停止接收事件，连续点选时用同一个键替换动画。
+                if !reduceMotion, !inLiveResize, let layer {
+                    let transition = CATransition()
+                    transition.type = .fade
+                    transition.duration = layer.animation(forKey: kCATransition) == nil ? 0.16 : 0.10
+                    transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    layer.add(transition, forKey: kCATransition)
+                }
                 pages[active]?.isHidden = true
             }
-            let view = prepare(page, controller: controller, preferences: preferences)
             view.isHidden = false
             active = page
         }
@@ -441,7 +457,9 @@ private struct SettingsPages: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Deck {
         let deck = Deck()
-        deck.show(page, controller: controller, preferences: preferences)
+        deck.wantsLayer = true
+        deck.show(page, controller: controller, preferences: preferences,
+                  reduceMotion: context.environment.accessibilityReduceMotion)
         // 只在设置可见期间分批准备其余页面，不阻塞第一次打开。
         for (i, item) in SettingsPage.allCases.enumerated() where item != page {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12 * Double(i + 1)) { [weak deck] in
@@ -453,7 +471,8 @@ private struct SettingsPages: NSViewRepresentable {
     }
 
     func updateNSView(_ deck: Deck, context: Context) {
-        deck.show(page, controller: controller, preferences: preferences)
+        deck.show(page, controller: controller, preferences: preferences,
+                  reduceMotion: context.environment.accessibilityReduceMotion)
     }
 }
 
