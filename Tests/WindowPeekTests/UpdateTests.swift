@@ -71,6 +71,58 @@ struct UpdateRetryTests {
         #expect(UpdateIssue.classify(NSError(domain: SUSparkleErrorDomain, code: parse)) == .malformedFeed)
     }
 
+    @Test func downloadGetsItsOwnRetryBudgetAfterFeedRetries() throws {
+        let original = try #require(URL(string: "https://github.com/xialijun0110-droid/WindowPeek/releases/download/v1.2.3/WindowPeek-1.2.3.dmg"))
+        var route = UpdateRoute()
+        let offline = nested(.networkConnectionLost)
+        for delay in UpdateRoute.retryDelays {
+            #expect(route.shouldRetry(offline))
+            #expect(route.scheduleRetry() == delay)
+        }
+        #expect(!route.shouldRetry(offline))
+        route.beginDownload()
+        #expect(route.attempt == 0)
+        #expect(route.mirroredPackage(original, version: "1.2.3") != nil)
+        for (i, delay) in UpdateRoute.retryDelays.enumerated() {
+            #expect(route.shouldRetry(offline))
+            #expect(route.scheduleRetry() == delay)
+            route.stage = .checking
+            route.beginDownload()
+            #expect(route.attempt == i + 1)
+            #expect((route.mirroredPackage(original, version: "1.2.3") != nil) == (i == 1))
+        }
+        #expect(!route.shouldRetry(offline))
+    }
+
+    @Test func feedInterruptionDoesNotUndoPackageFailover() throws {
+        let link = try #require(URL(string: "https://github.com/xialijun0110-droid/WindowPeek/releases/download/v1.2.3/WindowPeek-1.2.3.dmg"))
+        var route = UpdateRoute()
+        route.beginDownload()
+        #expect(route.scheduleRetry() == 1)
+        route.stage = .checking
+        #expect(route.scheduleRetry() == 2)
+        #expect(route.feed == nil)
+        route.beginDownload()
+        #expect(route.mirroredPackage(link, version: "1.2.3")?.host == "raw.githubusercontent.com")
+        route.cancelled = true
+        #expect(!route.shouldRetry(nested(.timedOut)))
+    }
+
+    @Test func onlyTransientHTTPFailuresTriggerAnotherSource() {
+        let code = Int(SUError.downloadError.rawValue)
+        for status in [401, 403, 404, 408, 429, 500, 502, 503, 504] {
+            let inner = NSError(domain: SUSparkleErrorDomain, code: code,
+                                userInfo: [NSLocalizedDescriptionKey: "下载失败 (\(status))"])
+            let error = NSError(domain: SUSparkleErrorDomain, code: code, userInfo: [NSUnderlyingErrorKey: inner])
+            #expect(UpdateRoute().shouldRetry(error) == ![401, 403].contains(status))
+        }
+        let certificate = NSError(domain: SUSparkleErrorDomain, code: code, userInfo: [
+            NSLocalizedDescriptionKey: "下载失败 (503)", NSUnderlyingErrorKey: nested(.serverCertificateUntrusted)
+        ])
+        #expect(!UpdateRoute().shouldRetry(certificate))
+        #expect(!UpdateRoute().shouldRetry(NSError(domain: SUSparkleErrorDomain, code: code)))
+    }
+
     @Test func cancellationValidationAndInstallationDoNotRetry() {
         var route = UpdateRoute()
         for code: URLError.Code in [.cancelled, .serverCertificateUntrusted, .serverCertificateHasBadDate,

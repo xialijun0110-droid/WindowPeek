@@ -48,8 +48,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updateDriver.retryStatus = { [weak self] attempt in
             self?.checkUpdates.title = attempt.map { "取消更新重试（\($0)/\(UpdateRoute.retryDelays.count)）" } ?? "检查更新…"
             if let attempt, let screen = NSScreen.main {
-                let source = attempt % 2 == 1 ? "备用" : "主"
-                self?.notice("连接中断，正在重试\(source)地址（\(attempt)/\(UpdateRoute.retryDelays.count)）", screen: screen)
+                self?.notice("连接中断，正在切换 GitHub 下载地址（\(attempt)/\(UpdateRoute.retryDelays.count)）", screen: screen)
             }
         }
         do {
