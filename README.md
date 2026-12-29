@@ -72,37 +72,36 @@
 - **保护应用**　在监控面板中右键点按应用，选择「加入保护名单」。星期五会禁用该应用的退出操作，仍可关闭单个窗口。可在「设置 → 系统监控 → 受保护的应用」中取消保护。
 
 <!-- release:start -->
-> 以下下载和首次打开说明对应已发布的林夕 2.3.0，安装包内仍为 `WindowPeek.app`。
-
-**[下载林夕 2.3.0](https://github.com/xialijun0110-droid/WindowPeek/releases/download/v2.3.0/WindowPeek-2.3.0.dmg)** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.3.0)
+**[下载星期五 2.3.1](https://github.com/xialijun0110-droid/WindowPeek/releases/download/v2.3.1/WindowPeek-2.3.1.dmg)** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.3.1)
 
 ## 安装
 
-1. 打开下载的 DMG，将 **林夕**（文件名 `WindowPeek.app`）拖入「应用程序」，然后推出安装盘。
-2. 在「应用程序」里双击 **林夕**。如果看到“Apple 无法验证”，按下方说明处理。
-3. 在林夕设置中按需开启「屏幕录制」以显示缩略图和截图，开启「辅助功能」以切换到指定窗口。若权限未生效，退出并重新打开应用。
+1. 如果「应用程序」里已有 `WindowPeek.app`，请先保存贴图并退出旧版。确认没有同名应用后，将旧版重命名为 `星期五.app`，避免保留两份。
+2. 打开 DMG，把 `星期五.app` 拖入「应用程序」。升级时选择「替换」，然后推出安装盘。
+3. 在「应用程序」里双击 **星期五**。如果看到“Apple 无法验证”，按下方说明处理。
+4. 在星期五设置中按需开启「屏幕录制」和「辅助功能」。若权限未生效，退出并重新打开应用。
 
-从 1.1.3 或更早版本升级时，macOS 可能需要重新授权。若系统开关已打开但应用仍显示「去开启」，请先退出林夕，在「隐私与安全性」中移除相应权限下的林夕或 WindowPeek 旧记录，再添加「应用程序」里的新版并按需开启。
+从 1.1.3 或更早版本升级时，macOS 可能需要重新授权。若系统开关已打开但应用仍显示「去开启」，请先退出星期五，在「隐私与安全性」中移除相应权限下的旧记录，再添加「应用程序」里的新版并按需开启。
 
 ## 首次打开提示“Apple 无法验证”
 
-林夕 2.3.0 使用固定的自签名证书，尚未获得 Apple Developer ID 签名和公证。以下两种方法任选其一，仅适用于从[本项目发布页](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.3.0)下载、确认可信的版本。**若提示应用已损坏、含恶意软件或将损害电脑，请停止安装。**
+星期五 2.3.1 使用固定的自签名证书，尚未获得 Apple Developer ID 签名和公证。以下两种方法任选其一，仅适用于从[本项目发布页](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.3.1)下载、确认可信的版本。**若提示应用已损坏、含恶意软件或将损害电脑，请停止安装。**
 
 **通过系统设置打开（推荐）**
 
-在提示框点「完成」，一小时内前往「系统设置 → 隐私与安全性」，向下滚动找到林夕或 WindowPeek，点「仍要打开」，再按提示确认。详见 [Apple 操作说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。
+在提示框点「完成」，一小时内前往「系统设置 → 隐私与安全性」，向下滚动找到星期五，点「仍要打开」，再按提示确认。详见 [Apple 操作说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。
 
-**通过终端处理（仅限 2.3.0）**
+**通过终端处理（仅限 2.3.1）**
 
-先确认应用已放在 `/Applications/WindowPeek.app`。打开「终端」，复制下面一整行，粘贴并按回车。
+先确认应用已放在 `/Applications/星期五.app`。打开「终端」，复制下面一整行，粘贴并按回车。
 
 ```sh
-(app=/Applications/WindowPeek.app; [ ! -L "$app" ] && /usr/bin/codesign --verify --deep --strict --all-architectures -R='(cdhash H"154d36ad398a591439ad390dff58a66bf58182ca" or cdhash H"d98a4a0019f58d22c741a287afb993b1d0af7e75") and identifier "io.github.xialijun0110-droid.WindowPeek" and certificate leaf = H"f4907714befe29f3128c9e526d49f0c5d62bb5d3"' "$app" && /usr/bin/xattr -drs com.apple.quarantine "$app")
+(app="/Applications/星期五.app"; [ ! -L "$app" ] && /usr/bin/codesign --verify --deep --strict --all-architectures -R='(cdhash H"88ee54bb961f205279863f0da3c1ffba4c3654d0" or cdhash H"a38abb9b5ae6f2ae43aaae815231edfd36f38c09") and identifier "io.github.xialijun0110-droid.WindowPeek" and certificate leaf = H"f4907714befe29f3128c9e526d49f0c5d62bb5d3"' "$app" && /usr/bin/xattr -drs com.apple.quarantine "$app")
 ```
 
-这行命令会检查应用是否完整，并核对 2.3.0 的代码签名哈希。只有校验通过，才会移除 WindowPeek 应用包的下载隔离标记。Mac 的全局安全检查会保持开启，应用仍未经 Apple 公证。
+这行命令会检查应用是否完整，并核对 2.3.1 的代码签名哈希。只有校验通过，才会移除星期五应用包的下载隔离标记。Mac 的全局安全检查会保持开启，应用仍未经 Apple 公证。
 
-执行成功后，回到「应用程序」双击林夕（WindowPeek.app）。若校验失败，请停止操作并核对下载来源和版本。若提示权限不足，请使用上面的系统设置方法，无需加 `sudo`。
+执行成功后，回到「应用程序」双击星期五（星期五.app）。若校验失败，请停止操作并核对下载来源和版本。若提示权限不足，请使用上面的系统设置方法，无需加 `sudo`。
 <!-- release:end -->
 
 ## 更新与许可
