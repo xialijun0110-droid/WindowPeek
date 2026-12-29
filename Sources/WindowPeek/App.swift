@@ -11,6 +11,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let browse = NSMenuItem()
     private let capture = NSMenuItem()
     private let pin = NSMenuItem()
+    private let memoryItem = NSMenuItem()
+    private let memory = MemoryMonitor.shared
     private let historyItem = NSMenuItem()
     private let history = ClipHistory()
     private let thermal = ThermalMonitor()
@@ -36,7 +38,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         preview: { [weak self] in self?.show() },
         capture: { [weak self] in self?.takeScreenshot() },
         pin: { [weak self] in self?.pastePin() },
-        history: history, thermal: thermal, showHistory: { [weak self] in self?.showHistory() }
+        history: history, thermal: thermal, showHistory: { [weak self] in self?.showHistory() },
+        checkForUpdates: { [weak self] in self?.checkForUpdates() }
     )
 
     static func main() {
@@ -58,11 +61,13 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.pins.hide()
             self?.shelf?.dismiss()
             self?.history.suspend(true)
+            self?.memory.suspend(true)
             self?.thermal.suspend(true)
             self?.toast?.orderOut(nil)
         }
         previews.onResume = { [weak self] in
             self?.history.suspend(false)
+            self?.memory.suspend(false)
             self?.thermal.suspend(false)
         }
         previews.start()
@@ -85,6 +90,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(capture, #selector(takeScreenshot), "viewfinder")
         add(pin, #selector(pastePin), "doc.on.clipboard")
         add(historyItem, #selector(showHistory), "clock.arrow.circlepath")
+        add(memoryItem, #selector(showMemory), "waveform.path.ecg")
         add(togglePins, #selector(toggleAllPins), "eye")
         add(closePins, #selector(closeAllPins), "xmark.rectangle")
         updatePinMenu()
@@ -96,6 +102,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         checkUpdates.target = self
         checkUpdates.action = #selector(checkForUpdates)
         updateDriver.retryStatus = { [weak self] attempt in
+            self?.settings.updateRetry = attempt
             self?.checkUpdates.title = attempt.map { "取消更新重试（\($0)/\(UpdateRoute.retryDelays.count)）" } ?? "检查更新…"
             if let attempt, let screen = NSScreen.main {
                 self?.notice("连接中断，正在切换 GitHub 下载地址（\(attempt)/\(UpdateRoute.retryDelays.count)）", screen: screen)
@@ -105,6 +112,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             try updater.start()
         } catch {
             checkUpdates.title = "更新服务不可用"
+            settings.updateUnavailable = true
             checkUpdates.toolTip = error.localizedDescription
         }
         menu.addItem(checkUpdates)
@@ -125,6 +133,16 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         thermal.onSettings = { [weak self] in self?.settings.showThermal() }
+        memory.onSettings = { [weak self] in self?.settings.showMemory() }
+        memory.onNotice = { [weak self] message in self?.notify(message) }
+        memory.canPresent = { [weak self] in
+            guard let self, !self.snips.isActive, !self.settings.isRecording, NSApp.modalWindow == nil else { return false }
+            self.panel?.dismiss()
+            self.shelf?.dismiss()
+            self.toast?.orderOut(nil)
+            return true
+        }
+        memory.start(anchor: statusItem.button)
         thermal.start()
         history.start()
         registerMissingShortcuts()
@@ -190,6 +208,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .snip: return "截图"
         case .pin: return "从剪贴板贴图"
         case .history: return "剪贴板历史"
+        case .memory: return "系统监控"
         }
     }
 
@@ -201,7 +220,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for action in HotKeyAction.allCases where shouldRegister(action) && !hotKey.isRegistered(action) {
             _ = hotKey.register(preferences.shortcut(for: action), for: action)
         }
-        for (action, item) in [(HotKeyAction.overview, browse), (.snip, capture), (.pin, pin), (.history, historyItem)] {
+        for (action, item) in [(HotKeyAction.overview, browse), (.snip, capture), (.pin, pin), (.history, historyItem), (.memory, memoryItem)] {
             if !shouldRegister(action) {
                 item.keyEquivalent = ""
                 item.title = "设置剪贴板历史…"
@@ -255,7 +274,13 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if alert.runModal() == .alertSecondButtonReturn { pins.closeAll() }
     }
 
+    @objc private func showMemory() {
+        // 等菜单收起后再显示浮层，避免系统把弹出面板当作菜单外点击。
+        DispatchQueue.main.async { [weak self] in self?.memory.toggle() }
+    }
+
     @objc private func showHistory() {
+        memory.close()
         guard !snips.isActive, NSApp.modalWindow == nil else { return }
         if let shelf { shelf.dismiss(); return }
         panel?.dismiss()
@@ -276,6 +301,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func takeScreenshot() {
+        memory.close()
         shelf?.dismiss()
         guard !snips.isActive else { return }
         panel?.dismiss()
@@ -309,6 +335,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updateDriver.cancelRetry()
         hotKey.unregister()
         shelf?.dismiss()
+        memory.stop()
         thermal.stop()
         history.suspend(true)
         history.flush()
@@ -318,6 +345,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func showSettings() {
+        memory.close()
         shelf?.dismiss()
         panel?.dismiss()
         settings.show()
@@ -337,6 +365,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             pastePin()
         } else if snips.isActive {
             return
+        } else if action == .memory {
+            memory.toggle()
         } else if action == .history {
             showHistory()
         } else if action == .snip {
@@ -351,6 +381,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func show(fromShortcut: Bool = false, reverse: Bool = false) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
         shelf?.dismiss()
+        memory.close()
         WindowFocus.cancel()
         toast?.orderOut(nil)
         panel?.dismiss()

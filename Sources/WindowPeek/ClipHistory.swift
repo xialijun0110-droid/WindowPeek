@@ -135,7 +135,7 @@ final class ClipHistory: ObservableObject {
         guard enabled, !loaded else { return }
         generation += 1
         let ticket = generation
-        error = nil
+        if error != nil { error = nil }
         disk.async { [weak self, storage] in
             let result = Result { try storage.vault.load() }
             DispatchQueue.main.async { [weak self] in
@@ -153,25 +153,41 @@ final class ClipHistory: ObservableObject {
         }
     }
 
-    func setEnabled(_ value: Bool) {
+    func setEnabled(_ value: Bool, waitForSave: Bool = true) {
         guard value != enabled else { return }
-        if !value {
-            if loaded && (failed || saveInFlight || needsSave) && !flush() { return }
-            generation += 1
-            disk.async { [storage] in storage.vault.close() }
-            entries = []
-            loaded = false
-            error = nil
+        let pending = !value && loaded && (failed || saveInFlight || needsSave)
+        if pending && waitForSave && !flush() { return }
+        if !value && paused {
             paused = false
             defaults.set(false, forKey: "clipPaused")
         }
         enabled = value
         defaults.set(value, forKey: "clipEnabled")
+        // 点击关闭时立即停止读取。若仍有写入，沿用串行保存队列，成功后再释放记录。
+        // 期间重新打开则复用尚未卸载的记录，并重新取基线，跳过关闭期间的复制。
+        if value {
+            if loaded { configureMonitor() } else { start() }
+        } else {
+            configureMonitor()
+            if pending && !waitForSave {
+                if !saveInFlight { persist() }
+            } else {
+                unload()
+            }
+        }
         onEnabled?(value)
-        if value { start() } else { configureMonitor() }
+    }
+
+    private func unload() {
+        generation += 1
+        disk.async { [storage] in storage.vault.close() }
+        if !entries.isEmpty { entries = [] }
+        if loaded { loaded = false }
+        if error != nil { error = nil }
     }
 
     func setPaused(_ value: Bool) {
+        guard paused != value else { return }
         paused = value
         defaults.set(value, forKey: "clipPaused")
         configureMonitor()
@@ -192,7 +208,7 @@ final class ClipHistory: ObservableObject {
         expiry?.invalidate()
         expiry = nil
         activation = nil
-        accessWarning = nil
+        if accessWarning != nil { accessWarning = nil }
         guard enabled, loaded, !suspended else { return }
         prune()
         let exp = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -301,6 +317,11 @@ final class ClipHistory: ObservableObject {
                 if self.needsSave { self.needsSave = false; self.persist(); return }
                 if case .failure = result {
                     self.saveFailed()
+                    // 失败时恢复重试入口。failed 会拦住监听，不能自动恢复记录。
+                    if !self.enabled { self.setEnabled(true) }
+                } else if !self.enabled {
+                    self.failed = false
+                    self.unload()
                 } else if self.failed {
                     self.failed = false
                     self.error = nil

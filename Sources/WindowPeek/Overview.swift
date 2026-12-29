@@ -138,6 +138,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     private var cards: [WindowCard] = []
     private var cardsByID: [CGWindowID: WindowCard] = [:]
     private var icons: [pid_t: NSImage] = [:]
+    private var memoryByPID: [pid_t: String] = [:]
     private var shots: [CGWindowID: NSImage] = [:]
     private var current = 0
     private var step = 0
@@ -301,6 +302,14 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         }
         all = items
         self.icons = icons
+        // 总览只读本次打开时已有的快照。一个应用只格式化一次，搜索重排时继续复用。
+        memoryByPID.removeAll(keepingCapacity: true)
+        let monitor = MemoryMonitor.shared
+        if monitor.showInOverview {
+            for pid in Set(items.map(\.pid)) {
+                if let bytes = monitor.bytes(for: pid) { memoryByPID[pid] = MemoryFormat.bytes(bytes) }
+            }
+        }
         canCapture = capture
         ready = true
         render()
@@ -354,7 +363,8 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         cards = entries.enumerated().map { i, entry in
             if icons[entry.pid] == nil { icons[entry.pid] = NSRunningApplication(processIdentifier: entry.pid)?.icon }
             let number = switchMode == .holdToBrowse || input.locked ? nil : i + 1
-            let card = WindowCard(entry: entry, number: number, icon: icons[entry.pid], frame: layout.frame(i))
+            let card = WindowCard(entry: entry, number: number, icon: icons[entry.pid],
+                                  frame: layout.frame(i), memoryByPID: memoryByPID)
             cardsByID[entry.id] = card
             card.preview = shots[entry.id]
             card.onHover = { [weak self] in
@@ -363,6 +373,12 @@ final class Overview: NSPanel, NSTextFieldDelegate {
                 return true
             }
             card.onPick = { [weak self] close in self?.dismiss(entry, close: close) }
+            card.onOpenMenu = { [weak self] in
+                // 打开菜单后即使松开触发键，也不能误切换到其他窗口。
+                self?.stopWheel()
+                self?.lockSearch()
+            }
+            card.onShowMemory = { [weak self] in self?.showMemory(for: entry.pid) }
             canvas.addSubview(card)
             return card
         }
@@ -454,6 +470,13 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     @objc private func openSettings() {
         dismiss()
         onSettings?()
+    }
+
+    private func showMemory(for pid: pid_t) {
+        guard !finished else { return }
+        dismiss()
+        // 让右键菜单先结束跟踪，避免新打开的临时面板被同一次点击收起。
+        DispatchQueue.main.async { MemoryMonitor.shared.show(pid: pid) }
     }
 
     override func resignKey() {
@@ -560,6 +583,8 @@ final class Overview: NSPanel, NSTextFieldDelegate {
                search.stringValue.isEmpty,
                let i = digits.firstIndex(of: key), cards.indices.contains(i) {
                 dismiss(cards[i].entry)
+            } else if flags.subtracting(input.held) == .command, key == kVK_ANSI_I {
+                if !event.isARepeat, cards.indices.contains(current) { showMemory(for: cards[current].entry.pid) }
             } else if flags == .command, key == kVK_ANSI_Comma {
                 openSettings()
             } else {

@@ -283,5 +283,10 @@ extension ThermalReader {
               Self.validFanMetadata(name, size: info[7], type: info[8], attributes: info[9]) else { return false }
         return query(.write, key: key, size: info[7], word: word) != nil
     }
+    #else
+    // 公共设置页可在关闭监控时预留已知机型的两行，不连接 SMC 或读取传感器。
+    static let knownDualFanLayout = supportsFanControl(
+        chip: hardwareString("machdep.cpu.brand_string"), model: hardwareString("hw.model")
+    )
     #endif
 }

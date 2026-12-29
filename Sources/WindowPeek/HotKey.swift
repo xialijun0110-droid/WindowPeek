@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 
 enum HotKeyAction: Int, CaseIterable {
-    case overview, snip, pin, history
+    case overview, snip, pin, history, memory
 
     func combinations(for shortcut: Shortcut) -> [Shortcut] {
         if self == .overview, !shortcut.modifiers.contains(.shift),
@@ -19,6 +19,7 @@ struct Shortcut: Equatable, Codable {
 
     static let optionTab = Shortcut(keyCode: UInt16(kVK_Tab), modifiers: .option)!
     static let defaultSnip = Shortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.option, .shift])!
+    static let defaultMemory = Shortcut(keyCode: UInt16(kVK_ANSI_M), modifiers: [.option, .shift])!
     static let defaultHistory = Shortcut(keyCode: UInt16(kVK_ANSI_V), modifiers: [.command, .shift])!
     static let defaultPin = Shortcut(keyCode: UInt16(kVK_ANSI_V), modifiers: [.option, .shift])!
 

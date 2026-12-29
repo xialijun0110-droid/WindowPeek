@@ -101,14 +101,14 @@ enum WindowFocus {
             }
             let target = windows[index]
             if askToQuit, windows.count == 1, let running = NSRunningApplication(processIdentifier: entry.pid),
-               canOfferQuit(running), isLastWindow(target, for: entry) {
+               await canOfferQuit(running), isLastWindow(target, for: entry) {
                 let choice = await confirmClose(running.localizedName ?? entry.appName)
                 guard !Task.isCancelled, choice != .cancel else { return nil }
                 // 用户考虑期间可能发生窗口增减、应用重启或进程号复用。退出前必须重新核实。
                 guard !running.isTerminated, NSRunningApplication(processIdentifier: entry.pid) == running,
                       AXIsProcessTrusted() else { return unsafeToClose }
                 if choice == .application {
-                    guard canOfferQuit(running), isLastWindow(target, for: entry), !running.isTerminated else {
+                    guard await canOfferQuit(running), isLastWindow(target, for: entry), !running.isTerminated else {
                         return "窗口状态已变化，未退出应用"
                     }
                     guard !Task.isCancelled else { return nil }
@@ -164,11 +164,12 @@ enum WindowFocus {
         }
     }
 
-    private static func canOfferQuit(_ running: NSRunningApplication) -> Bool {
+    @MainActor private static func canOfferQuit(_ running: NSRunningApplication) -> Bool {
         guard running.activationPolicy == .regular, !running.isTerminated, running.isFinishedLaunching,
               running.processIdentifier > 1, running.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               let identifier = running.bundleIdentifier, let path = running.bundleURL?.path else { return false }
         return identifier != "com.apple.finder" && !path.hasPrefix("/System/Library/")
+            && !MemoryMonitor.shared.options.protected.contains(identifier)
     }
 
     // 不能只查看筛选结果。所有桌面和最小化窗口都要计入，弹窗和附加面板也不能当作唯一主窗口。

@@ -135,6 +135,76 @@ struct ClipHistoryTests {
         #expect(saved.isEmpty)
     }
 
+    @Test @MainActor func settingsSwitchDuringPendingClipboardSaves() async throws {
+        let name = "ShelfSwitch." + UUID().uuidString
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let key = SymmetricKey(size: .bits256)
+        let board = NSPasteboard.withUniqueName()
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            board.releaseGlobally()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let history = ClipHistory(defaults: defaults, vault: ClipVault(directory: folder, key: key), board: { board })
+        func toggle(_ value: Bool) { history.setEnabled(value, waitForSave: false) }
+        func copy(_ text: String) {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            history.poll(sourceName: "Sample", bundle: "test.synthetic", secureInput: false)
+        }
+        func waitForLoad(_ loaded: Bool) async throws {
+            for _ in 0..<200 where history.loaded != loaded && history.error == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(history.loaded == loaded && history.error == nil)
+        }
+        toggle(true)
+        toggle(false)
+        toggle(true)
+        try await waitForLoad(true)
+        history.excluded = ["test.excluded"]
+        history.days = 30
+        copy("first")
+        let first = try #require(history.entries.first)
+        history.favorite(first.id)
+        copy("second")
+        // 在同一主线程回合中关开，保存回调还没有机会运行。
+        toggle(false)
+        #expect(!history.enabled && history.loaded)
+        copy("ignored while off")
+        toggle(true)
+        history.poll(sourceName: "Sample", bundle: "test.synthetic", secureInput: false)
+        #expect(history.entries.count == 2 && history.entries.last?.favorite == true)
+        history.setPaused(true)
+        toggle(false)
+        try await waitForLoad(false)
+        #expect(history.entries.isEmpty && !history.paused && !history.enabled)
+        #expect(!defaults.bool(forKey: "clipEnabled"))
+        toggle(true)
+        try await waitForLoad(true)
+        #expect(history.entries.count == 2 && history.entries.last?.id == first.id)
+        #expect(history.entries.last?.favorite == true)
+        #expect(history.excluded == ["test.excluded"] && history.days == 30)
+
+        // 暂时移走测试目录，模拟保存失败。此时需保留内存记录、停止新采集并允许重试。
+        let moved = folder.appendingPathExtension("moved")
+        try FileManager.default.moveItem(at: folder, to: moved)
+        defer { try? FileManager.default.removeItem(at: moved) }
+        copy("third")
+        toggle(false)
+        for _ in 0..<200 where history.error == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(history.error != nil && history.enabled && history.loaded)
+        copy("ignored after failure")
+        #expect(history.entries.count == 3)
+        try FileManager.default.moveItem(at: moved, to: folder)
+        toggle(false)
+        for _ in 0..<200 where history.loaded { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(!history.enabled && !history.loaded && history.error == nil)
+        let saved = try ClipVault(directory: folder, key: key).load()
+        #expect(saved.count == 3 && saved.last?.favorite == true)
+    }
+
     @Test func temperatureStatisticsUseOnlyAvailableCPUZones() {
         let sample = ThermalReading(fans: [], sensors: [
             .init(name: "CPU A", celsius: 55, group: "CPU"),

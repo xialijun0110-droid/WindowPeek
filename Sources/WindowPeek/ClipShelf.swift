@@ -5,23 +5,27 @@ import ImageIO
 
 @MainActor
 private final class ShelfSelection: ObservableObject {
-    @Published var query = "" { didSet { selected = nil } }
-    @Published var filter = ClipFilter.all { didSet { selected = nil } }
+    let previews = ShelfMediaCache()
+    @Published var query = "" { didSet { if selected != nil { selected = nil } } }
+    @Published var filter = ClipFilter.all { didSet { if selected != nil { selected = nil } } }
     @Published var selected: UUID?
     @Published var focusSearch = true
 
     func results(_ history: ClipHistory) -> [ClipEntry] {
-        history.entries.filter { $0.matches(filter, query: query) }
+        if filter == .all && query.isEmpty { return history.entries }
+        return history.entries.filter { $0.matches(filter, query: query) }
     }
 
     func current(_ list: [ClipEntry]) -> ClipEntry? {
-        list.first { $0.id == selected } ?? list.first
+        guard let selected else { return list.first }
+        return list.first { $0.id == selected } ?? list.first
     }
 
     func step(_ offset: Int, in list: [ClipEntry]) {
         guard !list.isEmpty else { return }
-        let current = list.firstIndex { $0.id == selected } ?? 0
-        selected = list[min(list.count - 1, max(0, current + offset))].id
+        let current = selected.flatMap { id in list.firstIndex { $0.id == id } } ?? 0
+        let next = min(list.count - 1, max(0, current + offset))
+        if current != next { selected = list[next].id }
     }
 }
 
@@ -222,51 +226,75 @@ private struct ShelfView: View {
                     controls
                 }
                 VStack(spacing: 8) { HStack { search; controls }; filters }
-            }.padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 20).padding(.vertical, 12)
             Divider().opacity(0.65)
             if let warning = history.error ?? history.accessWarning {
                 Button(action: settings) {
                     Label(warning, systemImage: "exclamationmark.triangle").font(.callout)
                 }.buttonStyle(.plain).padding(.top, 6)
             }
-            if !history.loaded && history.error == nil {
-                ProgressView("正在读取本机历史…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if list.isEmpty {
-                let empty = history.entries.isEmpty
-                let detail = empty ? (history.paused ? "继续记录后，复制的内容会显示在这里。" : "复制文字、图片或文件后，回到这里查看。")
-                    : "试试其他关键词或分类。"
-                ContentUnavailableView(empty ? "暂无剪贴板历史" : "没有匹配的记录",
-                                       systemImage: empty ? "doc.on.clipboard" : "magnifyingglass",
-                                       description: Text(detail))
-            } else {
-                GeometryReader { geo in
-                    let columns = max(1, Int((geo.size.width - 14) / 258))
-                    let width = min(342, floor((geo.size.width - 14) / CGFloat(columns)) - 12)
-                    ScrollViewReader { reader in
-                        ScrollView(.horizontal) {
-                            LazyHStack(spacing: 12) {
-                                ForEach(Array(list.enumerated()), id: \.element.id) { i, entry in
-                                    ClipCard(entry: entry, index: reservedNumbers.contains(i + 1) ? nil : i, selected: entry.id == chosen,
-                                             choose: { selection.selected = entry.id; focus = false },
-                                             action: { action($0, entry) })
-                                        .frame(width: width, height: max(110, geo.size.height - 26))
-                                        .id(entry.id)
-                                }
-                            }.padding(.vertical, 13)
-                        }
-                        .padding(.horizontal, 13)
-                        .onChange(of: chosen) { _, id in
-                            if let id {
-                                withAnimation(still ? nil : .easeOut(duration: 0.15)) { reader.scrollTo(id) }
-                            }
-                        }
-                    }
-                }
+            // 工具栏不参与结果切换。即使为空，也给结果区分配全部剩余高度。
+            ZStack(alignment: .topLeading) {
+                results(list, chosen: chosen)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .id(selection.filter)
+                    .transition(.asymmetric(
+                        insertion: .modifier(active: ShelfArrival(opacity: 0.76), identity: ShelfArrival(opacity: 1)),
+                        removal: .identity
+                    ))
             }
+            .clipped()
+            .animation(still ? nil : .easeOut(duration: 0.13), value: selection.filter)
         }
         .onAppear { DispatchQueue.main.async { focus = true } }
         .onChange(of: focus) { _, value in selection.focusSearch = value }
         .onChange(of: selection.focusSearch) { _, value in focus = value }
+    }
+
+    @ViewBuilder
+    private func results(_ list: [ClipEntry], chosen: UUID?) -> some View {
+        if !history.loaded && history.error == nil {
+            ProgressView("正在读取本机历史…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if list.isEmpty {
+            let empty = history.entries.isEmpty
+            let detail = empty ? (history.paused ? "继续记录后，复制的内容会显示在这里。" : "复制文字、图片或文件后，回到这里查看。")
+                : "试试其他关键词或分类。"
+            ContentUnavailableView(empty ? "暂无剪贴板历史" : "没有匹配的记录",
+                                   systemImage: empty ? "doc.on.clipboard" : "magnifyingglass",
+                                   description: Text(detail))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            GeometryReader { geo in
+                let columns = max(1, Int((geo.size.width - 14) / 258))
+                let width = min(342, floor((geo.size.width - 14) / CGFloat(columns)) - 12)
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { i, entry in
+                                ClipCard(entry: entry, index: reservedNumbers.contains(i + 1) ? nil : i,
+                                         selected: entry.id == chosen, cache: selection.previews,
+                                         choose: {
+                                             if entry.id != chosen { selection.selected = entry.id }
+                                             focus = false
+                                         },
+                                         action: { action($0, entry) })
+                                    .frame(width: width, height: max(110, geo.size.height - 26))
+                                    .id(entry.id)
+                            }
+                        }.padding(.vertical, 13)
+                    }
+                    .padding(.horizontal, 13)
+                    .onChange(of: chosen) { _, id in
+                        guard let id else { return }
+                        withAnimation(still ? nil : .easeOut(duration: 0.12)) { reader.scrollTo(id) }
+                    }
+                }
+                // 分类和搜索改变时从首项开始，避免短列表继承长列表的横向偏移。
+                .id(selection.query)
+            }
+        }
     }
 
     private var search: some View {
@@ -284,20 +312,9 @@ private struct ShelfView: View {
     }
 
     private var filters: some View {
-        HStack(spacing: 6) {
-            ForEach(ClipFilter.allCases, id: \.self) { option in
-                let current = selection.filter == option
-                Button {
-                    selection.filter = option
-                    focus = true
-                } label: {
-                    Text(option.rawValue).font(.callout.weight(current ? .semibold : .medium))
-                        .foregroundStyle(current ? Color.white : Color.primary)
-                        .padding(.horizontal, 13).frame(height: 28)
-                        .background(current ? Color.accentColor : option.tint.opacity(0.14), in: Capsule())
-                }.buttonStyle(.plain)
-                    .accessibilityAddTraits(current ? .isSelected : [])
-            }
+        ShelfFilters(filter: selection.filter) { option in
+            if selection.filter != option { selection.filter = option }
+            focus = true
         }
     }
 
@@ -313,6 +330,54 @@ private struct ShelfView: View {
     }
 }
 
+// 旧卡片立即移除，新卡片从可读亮度淡入，避免两页文字短暂重叠。
+private struct ShelfArrival: ViewModifier {
+    let opacity: Double
+    func body(content: Content) -> some View { content.opacity(opacity) }
+}
+
+private struct ShelfFilters: View {
+    let filter: ClipFilter
+    let select: (ClipFilter) -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
+    private let width: CGFloat = 50
+    private let spacing: CGFloat = 6
+    private var index: Int { ClipFilter.allCases.firstIndex(of: filter) ?? 0 }
+
+    private func title(_ item: ClipFilter) -> some View {
+        Text(item.rawValue).font(.callout.weight(.medium))
+            .frame(width: width, height: 28)
+    }
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            ForEach(ClipFilter.allCases, id: \.self) { option in
+                Button { select(option) } label: {
+                    title(option)
+                        .background(option.tint.opacity(0.14), in: Capsule())
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain)
+                    .accessibilityAddTraits(filter == option ? .isSelected : [])
+            }
+        }
+        .overlay {
+            // 与风扇选择器相同，用一个滑动遮罩同步显示高亮文字和底色。
+            HStack(spacing: spacing) {
+                ForEach(ClipFilter.allCases, id: \.self) { title($0) }
+            }
+            .foregroundStyle(Color(nsColor: .alternateSelectedControlTextColor))
+            .background(Color.accentColor)
+            .mask(alignment: .leading) {
+                Capsule().frame(width: width)
+                    .offset(x: CGFloat(index) * (width + spacing))
+                    .animation(still ? nil : .smooth(duration: 0.17), value: filter)
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 private extension ClipFilter {
     var tint: Color {
         switch self {
@@ -322,6 +387,19 @@ private extension ClipFilter {
         case .files: .blue
         case .favorites: .purple
         }
+    }
+}
+
+// 仅在当前面板内复用预览。分类来回切换无需重复查询应用图标和解码原图。
+@MainActor
+private final class ShelfMediaCache {
+    let thumbnails = NSCache<NSUUID, NSImage>()
+    let icons = NSCache<NSString, NSImage>()
+
+    init() {
+        thumbnails.totalCostLimit = 12 * 1024 * 1024
+        thumbnails.countLimit = 24
+        icons.countLimit = 32
     }
 }
 
@@ -335,6 +413,7 @@ private struct ClipCard: View {
     let entry: ClipEntry
     let index: Int?
     let selected: Bool
+    let cache: ShelfMediaCache
     let choose: () -> Void
     let action: (ShelfAction) -> Void
     @StateObject private var media = ClipPreview()
@@ -397,8 +476,13 @@ private struct ClipCard: View {
             Button("删除记录", role: .destructive) { action(.remove) }
         }
         .task(id: entry.sourceBundle) {
-            if let bundle = entry.sourceBundle, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
-                media.icon = NSWorkspace.shared.icon(forFile: url.path)
+            guard let bundle = entry.sourceBundle, !Task.isCancelled else { media.icon = nil; return }
+            if let icon = cache.icons.object(forKey: bundle as NSString) {
+                media.icon = icon
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+                let icon = NSWorkspace.shared.icon(forFile: url.path)
+                cache.icons.setObject(icon, forKey: bundle as NSString)
+                media.icon = icon
             } else { media.icon = nil }
         }
     }
@@ -418,6 +502,12 @@ private struct ClipCard: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .task(id: entry.id) {
+                    guard !Task.isCancelled, media.thumbnail == nil else { return }
+                    let key = entry.id as NSUUID
+                    if let cached = cache.thumbnails.object(forKey: key) {
+                        media.thumbnail = cached
+                        return
+                    }
                     let value = await Task.detached(priority: .userInitiated) { () -> CGImage? in
                         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
                         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -427,7 +517,11 @@ private struct ClipCard: View {
                             kCGImageSourceShouldCacheImmediately: true
                         ] as CFDictionary)
                     }.value
-                    if let value, !Task.isCancelled { media.thumbnail = NSImage(cgImage: value, size: .zero) }
+                    if let value, !Task.isCancelled {
+                        let image = NSImage(cgImage: value, size: .zero)
+                        cache.thumbnails.setObject(image, forKey: key, cost: value.bytesPerRow * value.height)
+                        media.thumbnail = image
+                    }
                 }
         case .files(let urls):
             VStack(alignment: .leading, spacing: 10) {

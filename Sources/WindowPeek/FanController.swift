@@ -191,7 +191,7 @@ final class FanController: ObservableObject {
     func stop() {
         // 在退出、锁屏、休眠和关闭监控时断开。服务会在连接失效或心跳超时后独立恢复。
         end(nil)
-        samples = []
+        if !samples.isEmpty { samples = [] }
     }
 
     private enum Action {
@@ -307,9 +307,10 @@ final class FanController: ObservableObject {
         let link = connection
         connection = nil
         link?.invalidate()
-        busy = refreshingHelper
-        active = false
-        message = reason
+        // 调速面板在监控关闭后仍然挂载，避免重复发布未变化的状态。
+        if busy != refreshingHelper { busy = refreshingHelper }
+        if active { active = false }
+        if message != reason { message = reason }
         if link != nil { onRefresh?() }
     }
 }

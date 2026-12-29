@@ -18,12 +18,16 @@ final class WindowCard: NSView {
     let entry: WindowEntry
     private let icon: NSImage?
     private let number: Int?
+    private let memory: String?
+    private let captionHeight: CGFloat
     private var downOnClose: Bool?
     private var hovering = false
     private let thumbnail = CardImage()
-    private var body: CGRect { CGRect(x: 8, y: 7, width: bounds.width - 16, height: bounds.height - 36) }
+    private var body: CGRect { CGRect(x: 8, y: 7, width: bounds.width - 16, height: bounds.height - 7 - captionHeight) }
     var onHover: (() -> Bool)?
     var onPick: ((Bool) -> Void)?
+    var onOpenMenu: (() -> Void)?
+    var onShowMemory: (() -> Void)?
     var preview: NSImage? {
         didSet {
             guard preview !== oldValue else { return }
@@ -61,10 +65,13 @@ final class WindowCard: NSView {
 
     override var isFlipped: Bool { true }
 
-    init(entry: WindowEntry, number: Int?, icon: NSImage?, frame: NSRect) {
+    init(entry: WindowEntry, number: Int?, icon: NSImage?, frame: NSRect, memoryByPID: [pid_t: String] = [:]) {
         self.entry = entry
         self.number = number
         self.icon = icon
+        memory = memoryByPID[entry.pid]
+        // 同一页的预览底边保持对齐。内存独占一行，最窄的卡片也保留完整标题宽度。
+        captionHeight = memoryByPID.isEmpty ? 29 : 41
         super.init(frame: frame)
         wantsLayer = true
         thumbnail.wantsLayer = true
@@ -91,15 +98,33 @@ final class WindowCard: NSView {
         // inVisibleRect 会跟随裁剪区域变化，无需在每个滚动帧销毁和重新注册。
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect,
                                       .mouseEnteredAndExited, .mouseMoved], owner: self, userInfo: nil))
-        toolTip = entry.name == entry.appName ? entry.appName : entry.appName + " · " + entry.name
+        let name = entry.name == entry.appName ? entry.appName : entry.appName + " · " + entry.name
+        toolTip = name + (memory.map { "\n应用总内存 \($0)" } ?? "")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(toolTip)
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "查看应用内存") { [weak self] in
+            guard let show = self?.onShowMemory else { return false }
+            show()
+            return true
+        }])
     }
 
     required init?(coder: NSCoder) { fatalError() }
     override func accessibilityPerformPress() -> Bool { onPick?(false); return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard onShowMemory != nil else { return super.menu(for: event) }
+        onOpenMenu?()
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "查看应用内存…", action: #selector(showMemory), keyEquivalent: "")
+        item.target = self
+        item.image = NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil)
+        return menu
+    }
+
+    @objc private func showMemory() { onShowMemory?() }
 
     override func mouseMoved(with event: NSEvent) {
         guard !hovering, onHover?() == true else { return }
@@ -147,6 +172,12 @@ final class WindowCard: NSView {
         }
         centered(entry.name, in: CGRect(x: 9, y: body.maxY + 1, width: bounds.width - 18, height: 23),
                  font: .systemFont(ofSize: 13, weight: selected ? .semibold : .medium), color: .labelColor)
+        if let memory {
+            let color = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.76)
+            centered("应用总内存 \(memory)", in: CGRect(x: 9, y: body.maxY + 21, width: bounds.width - 18, height: 16),
+                     font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium), color: color)
+        }
 
         if hovering {
             let box = closeRect.insetBy(dx: 2, dy: 2)
