@@ -77,7 +77,7 @@ final class ClipVault {
         guard status == errSecItemNotFound, create else { throw Failure.unavailable }
         let key = SymmetricKey(size: .bits256)
         query.removeValue(forKey: kSecReturnData as String)
-        query[kSecAttrLabel as String] = "林夕剪贴板历史"
+        query[kSecAttrLabel as String] = "\(AppBrand.name)剪贴板历史"
         query[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
         guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw Failure.unavailable }
         return key

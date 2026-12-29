@@ -13,12 +13,19 @@ struct MemoryDashboard: View {
     @PanelState private var detailID: String?
     @PanelState private var target: Int32?
     @FocusState private var searching: Bool
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     init(monitor: MemoryMonitor, target: Int32? = nil) {
         self.monitor = monitor
         self.options = monitor.options
         _target = State(initialValue: target)
+    }
+
+    private var panelBackground: Color {
+        // 浅色面板使用不透明底色，避免背后的深色窗口降低进程文字的对比度。
+        if scheme == .light { return Color(settingsRGB: 0xF5F5F7) }
+        return solid ? Color(nsColor: .windowBackgroundColor) : .clear
     }
 
     var body: some View {
@@ -28,7 +35,7 @@ struct MemoryDashboard: View {
             VStack(spacing: 0) {
                 header
                 if let snapshot = monitor.snapshot {
-                    let rows = filtered(snapshot)
+                    let rows = filtered(snapshot, query: query)
                     MemoryPages(showDetail: detailID != nil) {
                         overview(snapshot, rows: rows, compact: compact, narrow: narrow)
                     } detail: {
@@ -47,7 +54,7 @@ struct MemoryDashboard: View {
                 }
                 MemoryQuitFeedback(status: monitor.quitStatus, dismiss: monitor.dismissResult)
             }
-            .background(solid ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+            .background(panelBackground)
             .disabled(monitor.prompt != nil)
             .allowsHitTesting(monitor.prompt == nil)
             .accessibilityHidden(monitor.prompt != nil)
@@ -108,7 +115,7 @@ struct MemoryDashboard: View {
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 9)
     }
 
-    private func filtered(_ data: MemorySnapshot) -> [MemoryGroup] {
+    private func filtered(_ data: MemorySnapshot, query: MemoryQuery) -> [MemoryGroup] {
         let result = query.results(data, threshold: options.threshold, protected: options.protected,
                                    activity: monitor.activity)
         let exited = monitor.quitStatus.exited
@@ -122,6 +129,16 @@ struct MemoryDashboard: View {
         let selected = selection.isEmpty ? [] : rows.filter { selection.contains($0.id) && monitor.canOfferQuit($0) }
         // 快照在采样队列已按内存降序排列，所有分类和搜索结果使用同一把尺。
         let peak = data.groups.first?.bytes ?? 0
+        let allQuery = MemoryQuery(text: query.text, scope: .all, order: query.order)
+        func table(_ items: [MemoryGroup], _ filter: MemoryQuery) -> MemoryTable<MemoryGroup, some View> {
+            MemoryTable(items: items, contextID: filter, sample: data.date, selection: selection,
+                        protection: options.protected, threshold: options.threshold, quit: monitor.quitStatus) { _, group in
+                row(group, peak: peak, narrow: narrow)
+                    .overlay(alignment: .bottom) {
+                        Divider().padding(.leading, 68).accessibilityHidden(true)
+                    }
+            }
+        }
         return VStack(spacing: 0) {
             MemorySummary(snapshot: data, points: monitor.activity.system, network: monitor.network, compact: compact)
                 .padding(.bottom, compact ? 7 : 10).padding(.horizontal, 12)
@@ -134,11 +151,6 @@ struct MemoryDashboard: View {
                 search.padding(.horizontal, 12)
                 MemoryFilters(scope: $query.scope).padding(.horizontal, 12).padding(.top, 7)
             }
-            if query.scope == .suggested {
-                Text("占用达到 1 GB 且近 5 分钟未切到前台。退出前请检查后台任务。")
-                    .font(.caption).foregroundStyle(Color.memoryInk).padding(.horizontal, 15).padding(.top, 7)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             HStack(spacing: 8) {
                 Text("应用与进程 · \(rows.count)").lineLimit(1)
                 Spacer(minLength: 2)
@@ -147,18 +159,16 @@ struct MemoryDashboard: View {
                 Color.clear.frame(width: 24, height: 1)
             }.font(.callout).foregroundStyle(Color.memoryInk).padding(.horizontal, 15).padding(.top, 4)
             Divider()
-            if rows.isEmpty {
-                ContentUnavailableView(emptyTitle, systemImage: query.text.isEmpty ? "tray" : "magnifyingglass")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                MemoryTable(items: rows, contextID: query, sample: data.date, selection: selection,
-                            protection: options.protected, threshold: options.threshold, quit: monitor.quitStatus) { _, group in
-                    row(group, peak: peak, narrow: narrow)
-                        .overlay(alignment: .bottom) {
-                            Divider().padding(.leading, 68).accessibilityHidden(true)
-                        }
+            MemoryGroupList(
+                all: table(query.scope == .all ? rows : filtered(data, query: allQuery), allQuery),
+                filtered: query.scope == .all ? nil : table(rows, query)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityHidden(rows.isEmpty)
+            .overlay {
+                if rows.isEmpty {
+                    ContentUnavailableView(emptyTitle, systemImage: query.text.isEmpty ? "tray" : "magnifyingglass")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
             footer(data, selected: selected, narrow: narrow)
@@ -296,6 +306,8 @@ struct MemoryDashboard: View {
         }
         .padding(.horizontal, 15)
         .modifier(MemoryRowHighlight(selected: checked))
+        // 复用行时直接显示新进程的数值，同一进程的采样更新仍保留动画。
+        .transaction(value: group.id) { $0.disablesAnimations = true }
         .disabled(quitting)
         .contextMenu { commands(group, canQuit: canQuit) }
     }
@@ -414,6 +426,7 @@ struct MemoryDashboard: View {
                         .frame(width: 78, alignment: .trailing)
                 }.monospacedDigit().padding(.horizontal, 16)
                     .modifier(MemoryRowHighlight(selected: false))
+                    .transaction(value: process.id) { $0.disablesAnimations = true }
                     .overlay(alignment: .bottom) { Divider().padding(.leading, 30) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -440,27 +453,42 @@ struct MemoryDashboard: View {
 private struct MemoryAppIcon: View {
     let group: MemoryGroup
     let size: CGFloat
-    @PanelState private var icon: NSImage?
+    @PanelState private var loaded: (key: String, image: NSImage)?
+    private static let icons: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 96
+        return cache
+    }()
 
     var body: some View {
         Group {
-            if let icon { Image(nsImage: icon).resizable() }
-            else {
-                let app = group.bundleID != nil
-                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                    .fill((app ? Color.blue : Color.teal).gradient)
-                    .frame(width: size * 0.85, height: size * 0.85)
-                    .overlay {
-                        Image(systemName: app ? "macwindow" : "gearshape.2.fill")
-                            .font(.system(size: size * 0.49, weight: .medium)).foregroundStyle(.white)
+            // 复用行时按 PID、启动时间和路径核对图标，避免显示上一行的应用。
+            if let path = group.path {
+                let key = "\(group.id):\(path)"
+                if let image = loaded?.key == key ? loaded?.image : Self.icons.object(forKey: key as NSString) {
+                    Image(nsImage: image).resizable()
+                } else {
+                    placeholder.task(id: key) {
+                        guard !Task.isCancelled, let app = NSRunningApplication(processIdentifier: group.root.pid),
+                              app.bundleURL?.path == path, let image = app.icon else { return }
+                        Self.icons.setObject(image, forKey: key as NSString)
+                        loaded = (key, image)
                     }
+                }
+            } else {
+                placeholder
             }
         }.frame(width: size, height: size).accessibilityHidden(true)
-            .task(id: group.id) {
-                icon = nil
-                guard let path = group.path, let app = NSRunningApplication(processIdentifier: group.root.pid),
-                      app.bundleURL?.path == path else { return }
-                icon = app.icon
+    }
+
+    private var placeholder: some View {
+        let app = group.bundleID != nil
+        return RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+            .fill((app ? Color.blue : Color.teal).gradient)
+            .frame(width: size * 0.85, height: size * 0.85)
+            .overlay {
+                Image(systemName: app ? "macwindow" : "gearshape.2.fill")
+                    .font(.system(size: size * 0.49, weight: .medium)).foregroundStyle(.white)
             }
     }
 }

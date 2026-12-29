@@ -11,9 +11,10 @@ final class SnipController {
     private var panels = [SnipPanel]()
     private var observers = Set<AnyCancellable>()
     private var savePanel: NSSavePanel?
+    private var longCapture: SnipLongCapture?
     private weak var focused: SnipCanvas?
 
-    var isActive: Bool { capture != nil || !panels.isEmpty || savePanel != nil }
+    var isActive: Bool { capture != nil || !panels.isEmpty || savePanel != nil || longCapture != nil }
 
     init(onPin: @escaping (NSImage, CGRect) -> Void, onNotice: @escaping (String) -> Void) {
         self.onPin = onPin
@@ -23,7 +24,7 @@ final class SnipController {
     func start() {
         guard !isActive else { return }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-            onNotice("请在系统设置中允许林夕录屏，再重新打开应用")
+            onNotice("请在系统设置中允许\(AppBrand.name)录屏，再重新打开应用")
             return
         }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -121,6 +122,7 @@ final class SnipController {
     }
 
     private func hideOverlays() {
+        focused?.stopRecognition()
         focused = nil
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
@@ -129,6 +131,8 @@ final class SnipController {
     func cancel() {
         capture?.cancel()
         capture = nil
+        longCapture?.close()
+        longCapture = nil
         hideOverlays()
         observers.removeAll()
         let save = savePanel
@@ -137,6 +141,24 @@ final class SnipController {
     }
 
     enum Output { case copy, pin, save }
+
+    func startLong(selection: CGRect, from canvas: SnipCanvas) {
+        guard focused === canvas, let window = canvas.window, let screen = window.screen,
+              longCapture == nil else { return }
+        let rect = window.convertToScreen(selection)
+        let session = SnipLongCapture(screen: screen, rect: rect, openFrames: {
+            try await SnipScreenFrames.open(screen: screen, rect: rect)
+        }, onSave: { [weak self] image, done in
+            self?.save(image, longResult: done)
+        }, onEnd: { [weak self] message in
+            self?.cancel()
+            if let message { self?.onNotice(message) }
+        })
+        longCapture = session
+        // 仍由原截图会话负责锁屏、切换空间及显示器变更时的取消。
+        hideOverlays()
+        session.start()
+    }
 
     func pinSelection() {
         focused?.pinSelection()
@@ -180,7 +202,15 @@ final class SnipController {
         save(bitmap, completion: completion)
     }
 
-    private func save(_ bitmap: CGImage, completion: ((URL) -> Void)? = nil) {
+    nonisolated static func pngData(_ bitmap: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, bitmap, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    private func save(_ bitmap: CGImage, completion: ((URL) -> Void)? = nil, longResult: ((Bool) -> Void)? = nil) {
         let dialog = NSSavePanel()
         savePanel = dialog
         dialog.level = .modalPanel
@@ -188,25 +218,22 @@ final class SnipController {
         dialog.canCreateDirectories = true
         let format = DateFormatter()
         format.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        dialog.nameFieldStringValue = "林夕截图 " + format.string(from: Date()) + ".png"
+        dialog.nameFieldStringValue = "\(AppBrand.name)截图 " + format.string(from: Date()) + ".png"
         NSApp.activate(ignoringOtherApps: true)
         dialog.begin { [weak self, weak dialog] result in
             guard let self, let dialog, self.savePanel === dialog else { return }
             self.savePanel = nil
-            self.observers.removeAll()
-            guard result == .OK, let url = dialog.url else { return }
+            if longResult == nil { self.observers.removeAll() }
+            guard result == .OK, let url = dialog.url else { longResult?(false); return }
             Task {
                 let success = await Task.detached(priority: .userInitiated) {
-                    let data = NSMutableData()
-                    guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
-                    else { return false }
-                    CGImageDestinationAddImage(destination, bitmap, nil)
-                    guard CGImageDestinationFinalize(destination) else { return false }
-                    do { try (data as Data).write(to: url, options: .atomic); return true }
+                    guard let data = SnipController.pngData(bitmap) else { return false }
+                    do { try data.write(to: url, options: .atomic); return true }
                     catch { return false }
                 }.value
                 if success { completion?(url) }
                 else { self.onNotice("无法保存截图，请检查保存位置与写入权限") }
+                longResult?(success)
             }
         }
     }
@@ -239,7 +266,7 @@ private final class SnipPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .rightMouseDown { canvas.cancel(); return }
+        if event.type == .rightMouseDown, !canvas.isRecognizing { canvas.cancel(); return }
         if event.type == .keyDown, canvas.handleKey(event) { return }
         super.sendEvent(event)
     }

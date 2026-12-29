@@ -292,7 +292,7 @@ struct ThermalDetails: View {
                     }
                 } else {
                     ContentUnavailableView("未读取到传感器", systemImage: "thermometer.medium",
-                                           description: Text("部分机型不提供读数，林夕会自动重试。"))
+                                           description: Text("部分机型不提供读数，「\(AppBrand.name)」会自动重试。"))
                 }
             } else {
                 ProgressView("正在读取传感器…").frame(maxWidth: .infinity).padding(24)
@@ -353,7 +353,7 @@ struct ThermalSettingsReadings: View {
         let indices = layout?.fanIndices ?? []
         if indices.isEmpty {
             if let reading {
-                note(reading.available ? "未检测到可读取的风扇" : "未读取到传感器。部分机型不提供读数，林夕会自动重试。")
+                note(reading.available ? "未检测到可读取的风扇" : "未读取到传感器。部分机型不提供读数，「\(AppBrand.name)」会自动重试。")
             } else {
                 fanRow(index: 0, count: 0, fan: nil)
             }

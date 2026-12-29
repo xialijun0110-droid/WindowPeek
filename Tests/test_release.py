@@ -45,7 +45,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(generated, f"前言\n{r.START}\n{block}\n{r.END}\n许可")
         self.assertEqual(r.replace_installation(generated, block), generated)
         self.assertIn(r.download_url("2.3.4"), block)
+        self.assertIn("下载星期五 2.3.4", block)
+        self.assertNotIn("林夕", block)
         command, = [line for line in block.splitlines() if "com.apple.quarantine" in line]
+        self.assertIn('app="/Applications/星期五.app"', command)
+        self.assertNotIn("WindowPeek.app", command)
         self.assertIn(self.rule, command)
         self.assertLess(command.index("/usr/bin/codesign"), command.index("&& /usr/bin/xattr"))
         self.assertNotIn("sudo", command)
@@ -57,6 +61,21 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("固定的自签名证书", local)
         self.assertIn("重新授权", local)
         self.assertIn(self.rule, local)
+
+    def test_release_label_preserves_the_legacy_updater_url(self):
+        self.assertEqual(r.package_name("2.3.1"), "星期五-2.3.1.dmg")
+        self.assertEqual(r.download_url("2.3.1"), r.URL + "/releases/download/v2.3.1/WindowPeek-2.3.1.dmg")
+        dmg = self.directory / r.update_filename("2.3.1")
+        dmg.write_bytes(b"abc")
+        asset = {"name": dmg.name, "label": "星期五-2.3.1.dmg", "state": "uploaded", "size": 3}
+        release = {"id": 1, "tag_name": "v2.3.1", "draft": False, "prerelease": False,
+                   "body": "notes", "assets": [asset]}
+        client = r.GitHub.__new__(r.GitHub)
+        args = (release, 1, "v2.3.1", "notes", {dmg.name: dmg}, False)
+        client.check_release(*args)
+        asset["label"] = dmg.name
+        with self.assertRaisesRegex(ValueError, "显示名称"):
+            client.check_release(*args)
 
     def test_release_requires_pinned_identity_and_rejects_downgrade(self):
         path = self.directory / r.SIGNING_IDENTITY
@@ -85,7 +104,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_verify_mounted_app_requires_both_architectures_and_pinned_certificate(self):
         mount = self.directory / "mounted"
-        app = mount / "WindowPeek.app"
+        app = mount / "星期五.app"
         (app / "Contents").mkdir(parents=True)
         (app / "Contents/Info.plist").write_bytes(self.original)
         required = f'identifier "{self.info["CFBundleIdentifier"]}" and certificate leaf = H"{self.pin.lower()}"'
@@ -102,6 +121,17 @@ class ReleaseTests(unittest.TestCase):
                     intel.replace(self.pin.lower(), "1" * 40), intel.replace("WindowPeek", "OtherApp")):
             with patch.object(r, "output", side_effect=["arm64 x86_64", arm, bad]), patch.object(r, "run") as run:
                 with self.assertRaisesRegex(ValueError, "x86_64 指定要求"):
+                    r.inspect_dmg("test.dmg", self.info, mount, self.pin)
+                run.assert_called_with("hdiutil", "detach", mount)
+
+    def test_legacy_or_duplicate_app_is_rejected(self):
+        mount = self.directory / "mounted"
+        (mount / "WindowPeek.app").mkdir(parents=True)
+        with patch.object(r, "run") as run:
+            for duplicate in (False, True):
+                if duplicate:
+                    (mount / "星期五.app").mkdir()
+                with self.assertRaisesRegex(ValueError, "星期五.app"):
                     r.inspect_dmg("test.dmg", self.info, mount, self.pin)
                 run.assert_called_with("hdiutil", "detach", mount)
 

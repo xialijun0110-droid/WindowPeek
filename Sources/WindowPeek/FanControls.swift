@@ -282,7 +282,7 @@ struct FanControls: View {
                 controller.refreshHelper()
             }
         } message: {
-            Text("请先退出其他调速工具。林夕将重新注册调速服务，可能需要你在系统设置中重新批准。")
+            Text("请先退出其他调速工具。「\(AppBrand.name)」将重新注册调速服务，可能需要你在系统设置中重新批准。")
         }
         .onChange(of: inactive) { _, inactive in
             guard inactive else { return }

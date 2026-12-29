@@ -251,7 +251,7 @@ struct ClipboardSettings<ShortcutView: View>: View {
         .alert("清空所有剪贴板历史？", isPresented: $confirmation.clearing) {
             Button("取消", role: .cancel) {}
             Button("全部清空", role: .destructive) { history.clear() }
-        } message: { Text("将移除林夕保存的记录和收藏，系统剪贴板和原文件会保留。") }
+        } message: { Text("将移除「\(AppBrand.name)」保存的记录和收藏，系统剪贴板和原文件会保留。") }
         SettingsSection("隐私") {
             HStack(spacing: 12) {
                 SettingsIcon("hand.raised.fill", .blue)

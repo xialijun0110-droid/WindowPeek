@@ -29,6 +29,73 @@ private final class SnipButton: NSButton {
     }
 }
 
+// 新入口独立于标注栏，窄屏或靠边选区也不改变原有按钮的顺序和热区。
+final class SnipSelectionActions: NSView {
+    enum Action { case recognize, scroll }
+    static let naturalSize = CGSize(width: 220, height: 42)
+    private let action: (Action) -> Void
+    private let scroll = SnipButton(frame: .zero)
+
+    init(action: @escaping (Action) -> Void) {
+        self.action = action
+        super.init(frame: CGRect(origin: .zero, size: Self.naturalSize))
+        wantsLayer = true
+        addSubview(SnipToolbar.backdrop(frame: bounds, radius: 14))
+        let rule = NSBox(frame: CGRect(x: 110, y: 12, width: 1, height: 18))
+        rule.boxType = .separator
+        addSubview(rule)
+        func add(_ button: NSButton, x: CGFloat, title: String, symbol: String, color: NSColor) {
+            button.frame = CGRect(x: x, y: 5, width: 101, height: 32)
+            button.font = .systemFont(ofSize: 13, weight: .medium)
+            button.title = " " + title
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
+            button.contentTintColor = color
+            button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+                .applying(.init(hierarchicalColor: color))
+            button.setAccessibilityLabel(title)
+            button.target = self
+            button.action = #selector(choose(_:))
+            addSubview(button)
+        }
+        add(SnipButton(frame: .zero), x: 5, title: "识别文字", symbol: "text.viewfinder", color: .systemBlue)
+        add(scroll, x: 114, title: "滚动截图", symbol: "arrow.up.and.down.square", color: .systemTeal)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func mouseDown(with event: NSEvent) {}
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
+    func update(pixels: CGSize, annotated: Bool) {
+        let small = pixels.width < 48 || pixels.height < 64
+        scroll.isEnabled = !annotated && !small
+        scroll.toolTip = annotated ? "请先撤销标注，再滚动截图" : (small ? "请扩大选区后再滚动截图" : "向下滚动并拼接长图")
+    }
+
+    @objc private func choose(_ sender: NSButton) {
+        action(sender === scroll ? .scroll : .recognize)
+    }
+}
+
+extension SnipGeometry {
+    func actionsFrame(for rect: CGRect, toolbar: CGRect, natural: CGSize) -> CGRect {
+        let margin: CGFloat = 10
+        let scale = min(1, (size.width - 2 * margin) / natural.width, (size.height - 2 * margin) / natural.height)
+        let w = natural.width * scale, h = natural.height * scale
+        let x = min(size.width - w - margin, max(margin, rect.maxX - w))
+        let top = size.height - h - margin
+        // 原标注栏若已避让到上方，新的操作栏再向上错开一行。
+        let positions = [rect.maxY + margin, toolbar.minY >= rect.maxY ? toolbar.maxY + margin : -1, rect.maxY - h - margin,
+                         toolbar.minY - h - margin, top, margin]
+        for y in positions where (margin...max(margin, top)).contains(y) {
+            let frame = CGRect(x: x, y: y, width: w, height: h)
+            if !frame.intersects(toolbar) { return frame }
+        }
+        return CGRect(x: x, y: top, width: w, height: h)
+    }
+}
+
 final class SnipToolbar: NSView {
     enum Picker { case color, width }
     enum Action {

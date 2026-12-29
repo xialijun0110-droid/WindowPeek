@@ -7,14 +7,20 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 build="$(mktemp -d "${TMPDIR:-/tmp}/WindowPeek.XXXXXXXX")"
 trap 'rm -rf -- "$build"' EXIT
-app="$build/Install/WindowPeek.app"
-mkdir -p "$app/Contents/"{MacOS,Resources,Frameworks} "$build/release"
 plistValue() { /usr/libexec/PlistBuddy -c "Print :$1" Resources/Info.plist; }
 plutil -lint Resources/Info.plist
+product="$(plistValue CFBundleDisplayName)"
+[[ -n "$product" && "$product" != */* && "$product" == "$(plistValue CFBundleName)" ]] || {
+    echo "应用显示名无效或与应用名不一致。" >&2
+    exit 1
+}
+app="$build/Install/$product.app"
+mkdir -p "$app/Contents/"{MacOS,Resources,Frameworks} "$build/release"
 version="$(plistValue CFBundleShortVersionString)"
 account="$(plistValue CFBundleIdentifier)"
-name="WindowPeek-$version.dmg"
-dmg="$build/release/$name"
+name="$product-$version.dmg"
+# Sparkle 以临时文件名生成下载地址。已安装的旧版只为这个地址提供备用下载。
+dmg="$build/release/WindowPeek-$version.dmg"
 if [[ -e "$out/$name" || -e "$out/appcast.xml" ]]; then
     echo "该目录已有发布文件，请指定新目录。" >&2
     exit 1
@@ -130,7 +136,7 @@ else
 fi
 codesign --verify --strict --deep --all-architectures "$app"
 ln -s /Applications "$build/Install/Applications"
-hdiutil create -volname WindowPeek -srcfolder "$build/Install" -format UDZO -fs HFS+ "$dmg"
+hdiutil create -volname "$product" -srcfolder "$build/Install" -format UDZO -fs HFS+ "$dmg"
 if [[ "$identity" != "-" && "$localSigning" == 0 ]]; then
     codesign --timestamp --sign "$identity" -i "$account.dmg" "$dmg"
     if [[ -n "${NOTARY_PROFILE:-}" ]]; then
@@ -162,5 +168,5 @@ if [[ "${SIGN_UPDATES:-0}" == 1 ]]; then
     cp "$appcast" "$out/"
 fi
 # 不额外导出 .app，避免 Spotlight 搜到各个构建目录里的副本。
-cp "$dmg" "$out/"
+cp "$dmg" "$out/$name"
 echo "$out/$name"

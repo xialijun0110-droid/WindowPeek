@@ -170,9 +170,9 @@ final class PinPanel: NSPanel {
             case .close: self.close()
             }
         }
-        surface.setImageLabel(text == nil ? "林夕贴图" : "林夕文字贴图")
+        surface.setImageLabel(text == nil ? "\(AppBrand.name)贴图" : "\(AppBrand.name)文字贴图")
         contentView = surface
-        title = "林夕贴图"
+        title = "\(AppBrand.name)贴图"
         setFrame(rect, display: false)
     }
 
@@ -370,7 +370,7 @@ final class PinPanel: NSPanel {
             self.original = replacement
             self.text = nil
             self.fileURL = url
-            self.surface.setImageLabel("林夕贴图")
+            self.surface.setImageLabel("\(AppBrand.name)贴图")
             self.display(replacement, fitToScreen: true)
         }
     }

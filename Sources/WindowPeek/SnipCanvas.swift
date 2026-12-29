@@ -18,6 +18,9 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     private var tool: SnipTool?
     private var editor: NSTextField?
     private lazy var toolbar = SnipToolbar(availableWidth: bounds.width) { [weak self] in self?.perform($0) }
+    private lazy var actions = SnipSelectionActions { [weak self] in self?.enter($0) }
+    private var ocr: SnipOCRView?
+    var isRecognizing: Bool { ocr != nil }
     private var ink = NSColor.systemRed
     private var highlighterColor = NSColor.systemYellow
     private var color: NSColor { tool == .highlighter ? highlighterColor : ink }
@@ -68,7 +71,9 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     override func mouseEntered(with event: NSEvent) { hover(at: event.locationInWindow) }
     override func mouseMoved(with event: NSEvent) { hover(at: event.locationInWindow) }
     override func cursorUpdate(with event: NSEvent) {
-        if selection != nil, !toolbar.isHidden, toolbar.frame.contains(event.locationInWindow) { NSCursor.arrow.set() }
+        if let ocr { ocr.cursorUpdate(with: event); return }
+        if selection != nil, !toolbar.isHidden,
+           toolbar.frame.contains(event.locationInWindow) || actions.frame.contains(event.locationInWindow) { NSCursor.arrow.set() }
         else { NSCursor.crosshair.set() }
     }
 
@@ -83,7 +88,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard owner?.focus(self) == true else { return }
+        guard ocr == nil, owner?.focus(self) == true else { return }
         if selection != nil, toolbar.dismissPicker() { return }
         commitText()
         let point = geometry.clamped(event.locationInWindow)
@@ -112,6 +117,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
             drag = .select(point, target)
         }
         toolbar.isHidden = true
+        actions.isHidden = true
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -154,12 +160,47 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
 
     private func showToolbar() {
         needsDisplay = true
-        guard let rect = selection else { return }
+        guard let rect = selection, ocr == nil else { return }
         if toolbar.superview == nil { addSubview(toolbar) }
+        if actions.superview == nil { addSubview(actions) }
         toolbar.update(tool: tool, color: color, width: lineWidth, canUndo: history.canUndo, canRedo: history.canRedo)
         toolbar.frame = geometry.toolbarFrame(for: rect, natural: toolbar.naturalSize)
         toolbar.setBoundsSize(toolbar.naturalSize)
         toolbar.isHidden = false
+        actions.frame = geometry.actionsFrame(for: rect, toolbar: toolbar.frame, natural: SnipSelectionActions.naturalSize)
+        actions.setBoundsSize(SnipSelectionActions.naturalSize)
+        actions.update(pixels: geometry.pixelRect(rect)?.size ?? .zero, annotated: !marks.isEmpty)
+        actions.isHidden = false
+    }
+
+    private func enter(_ action: SnipSelectionActions.Action) {
+        guard let selection, drag == nil, ocr == nil else { return }
+        toolbar.dismissPicker()
+        commitText()
+        switch action {
+        case .recognize:
+            toolbar.isHidden = true
+            actions.isHidden = true
+            let view = SnipOCRView(bitmap: bitmap, selection: selection, marks: marks, onBack: { [weak self] in
+                self?.stopRecognition()
+                self?.window?.makeFirstResponder(self)
+                self?.showToolbar()
+            }, onCopied: { [weak self] in self?.owner?.cancel() })
+            ocr = view
+            view.frame = bounds
+            addSubview(view)
+            needsDisplay = true
+        case .scroll:
+            // 滚动时重新读取屏幕，不能绕过马赛克或丢弃已有标注。
+            guard marks.isEmpty else { NSSound.beep(); return }
+            owner?.startLong(selection: selection, from: self)
+        }
+    }
+
+    func stopRecognition() {
+        ocr?.cancel()
+        ocr?.removeFromSuperview()
+        ocr = nil
     }
 
     private func beginText(at point: CGPoint, in rect: CGRect) {
@@ -220,6 +261,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     func handleKey(_ event: NSEvent) -> Bool {
+        if let ocr { return ocr.handleKey(event) }
         let key = Int(event.keyCode)
         if editor != nil {
             if key == kVK_ANSI_P, event.modifierFlags.contains(.command) {
@@ -261,7 +303,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     func pinSelection() {
-        guard drag == nil, selection != nil else { return }
+        guard drag == nil, selection != nil, ocr == nil else { return }
         commitText()
         finish(.pin)
     }
@@ -293,7 +335,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
         line.lineWidth = 1.5
         NSColor.systemBlue.setStroke()
         line.stroke()
-        if selection != nil, tool == nil, marks.isEmpty {
+        if selection != nil, tool == nil, marks.isEmpty, ocr == nil {
             for handle in handles(rect) {
                 let box = CGRect(x: handle.point.x - 3, y: handle.point.y - 3, width: 6, height: 6)
                 let dot = NSBezierPath(ovalIn: box)
@@ -304,16 +346,27 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
             }
         }
         let dimensions = "\(Int(pixels.width)) × \(Int(pixels.height)) px"
-        let message = selection != nil ? dimensions : dimensions + "   ·   单击选窗，拖动框选，Esc 取消"
+        let message = ocr != nil ? "识别文字" :
+            (selection != nil ? dimensions : dimensions + "   ·   单击选窗，拖动框选，Esc 取消")
         let label = NSAttributedString(string: message, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white
         ])
         let width = label.size().width + 18
-        let x = min(bounds.width - width - 6, max(6, rect.minX))
-        let y = min(bounds.height - 30, rect.maxY + 6)
-        NSColor.black.withAlphaComponent(0.80).setFill()
-        NSBezierPath(roundedRect: NSRect(x: x, y: y, width: width, height: 24), xRadius: 6, yRadius: 6).fill()
-        label.draw(at: CGPoint(x: x + 9, y: y + 5))
+        var x = min(bounds.width - width - 6, max(6, rect.minX))
+        var y = min(bounds.height - 30, rect.maxY + 6)
+        if selection != nil, drag == nil, ocr == nil {
+            for item in [toolbar, actions] where item.frame.intersects(CGRect(x: x, y: y, width: width, height: 24)) {
+                if item.frame.minX > width + 14 { x = item.frame.minX - width - 8 }
+                else { y = item.frame.maxY + 30 <= bounds.height ? item.frame.maxY + 6 : item.frame.minY - 30 }
+            }
+        }
+        let labelRect = CGRect(x: x, y: y, width: width, height: 24)
+        if selection == nil || drag != nil || ocr != nil ||
+           (bounds.contains(labelRect) && !toolbar.frame.intersects(labelRect) && !actions.frame.intersects(labelRect)) {
+            NSColor.black.withAlphaComponent(0.80).setFill()
+            NSBezierPath(roundedRect: labelRect, xRadius: 6, yRadius: 6).fill()
+            label.draw(at: CGPoint(x: x + 9, y: y + 5))
+        }
         if let magnifier, let context = NSGraphicsContext.current?.cgContext {
             bitmap.magnify(magnifier, in: context)
         }

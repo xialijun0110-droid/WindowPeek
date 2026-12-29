@@ -224,7 +224,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         gear.imagePosition = .imageOnly
         gear.target = self
         gear.action = #selector(openSettings)
-        gear.toolTip = "林夕设置"
+        gear.toolTip = "\(AppBrand.name)设置"
         container.addSubview(gear)
     }
 

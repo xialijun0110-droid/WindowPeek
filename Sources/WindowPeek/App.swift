@@ -1,6 +1,11 @@
 import AppKit
 import Sparkle
 
+// 应用显示名取自应用包，偏好、钥匙串和后台服务继续使用原来的标识。
+enum AppBrand {
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "星期五"
+}
+
 @main
 @MainActor
 final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -74,7 +79,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.statusIcon()
         let menu = NSMenu()
-        let heading = NSMenuItem.sectionHeader(title: "林夕")
+        let heading = NSMenuItem.sectionHeader(title: AppBrand.name)
         let icon = NSApp.applicationIconImage.copy() as? NSImage
         icon?.size = NSSize(width: 24, height: 24)
         heading.image = icon
@@ -117,7 +122,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         menu.addItem(checkUpdates)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "退出林夕", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
         hotKey.onPress = { [weak self] action, reverse in self?.pressed(action, reverse: reverse) }
@@ -166,39 +171,41 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updater.checkForUpdates()
     }
 
-    // 菜单栏使用单色模板，保留三张卡片和 ⌥ 键帽的轮廓。
+    // 小尺寸菜单栏仅保留反应堆外环、倒三角和镂空 F，前景色跟随系统。
     private static func statusIcon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 21, height: 18), flipped: false) { _ in
-            NSColor.black.setFill()
-            for (x, y, angle): (CGFloat, CGFloat, CGFloat) in [(4, 10.2, 18), (10.5, 11.5, 0), (17, 10.2, -18)] {
-                let tab = NSBezierPath(roundedRect: NSRect(x: -2.8, y: -5, width: 5.6, height: 10), xRadius: 1.25, yRadius: 1.25)
-                var transform = AffineTransform()
-                transform.translate(x: x, y: y)
-                transform.rotate(byDegrees: angle)
-                tab.transform(using: transform)
-                tab.fill()
-            }
-            let context = NSGraphicsContext.current?.cgContext
-            context?.setBlendMode(.clear)
-            NSBezierPath(roundedRect: NSRect(x: 2.5, y: 0, width: 16, height: 10), xRadius: 2.8, yRadius: 2.8).fill()
-            context?.setBlendMode(.normal)
-            NSBezierPath(roundedRect: NSRect(x: 3.5, y: 0.5, width: 14, height: 8.5), xRadius: 2, yRadius: 2).fill()
-            context?.setBlendMode(.clear)
-            let option = NSBezierPath()
-            option.move(to: NSPoint(x: 6.7, y: 6.6))
-            option.line(to: NSPoint(x: 9.1, y: 6.6))
-            option.line(to: NSPoint(x: 11.9, y: 3))
-            option.line(to: NSPoint(x: 14.3, y: 3))
-            option.move(to: NSPoint(x: 12, y: 6.6))
-            option.line(to: NSPoint(x: 14.3, y: 6.6))
-            option.lineWidth = 1.4
-            option.lineCapStyle = .round
-            option.stroke()
-            context?.setBlendMode(.normal)
+        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: true) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.saveGState()
+            defer { ctx.restoreGState() }
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.strokeEllipse(in: CGRect(x: 1.85, y: 0.85, width: 16.3, height: 16.3))
+
+            ctx.setLineJoin(.round)
+            ctx.move(to: CGPoint(x: 1.9, y: 4.5))
+            ctx.addLine(to: CGPoint(x: 18.1, y: 4.5))
+            ctx.addLine(to: CGPoint(x: 10, y: 17))
+            ctx.closePath()
+            ctx.drawPath(using: .fillStroke)
+
+            ctx.setBlendMode(.clear)
+            ctx.move(to: CGPoint(x: 9.4, y: 6.2))
+            ctx.addLine(to: CGPoint(x: 13.9, y: 6.2))
+            ctx.addLine(to: CGPoint(x: 12.8, y: 7.6))
+            ctx.addLine(to: CGPoint(x: 10.3, y: 7.6))
+            ctx.addLine(to: CGPoint(x: 9.9, y: 8.7))
+            ctx.addLine(to: CGPoint(x: 12.1, y: 8.7))
+            ctx.addLine(to: CGPoint(x: 11, y: 10.1))
+            ctx.addLine(to: CGPoint(x: 9.4, y: 10.1))
+            ctx.addLine(to: CGPoint(x: 9, y: 11.2))
+            ctx.addLine(to: CGPoint(x: 7.1, y: 12.1))
+            ctx.closePath()
+            ctx.fillPath()
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "林夕"
+        image.accessibilityDescription = AppBrand.name
         return image
     }
 
@@ -237,11 +244,11 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 item.title = title(action) + "     " + (registered ? shortcut.label : "快捷键未启用")
             }
         }
-        statusItem.button?.toolTip = "林夕"
+        statusItem.button?.toolTip = AppBrand.name
     }
 
     private func changeShortcut(_ action: HotKeyAction, _ value: Shortcut) -> String? {
-        // 历史未开启时不占用全局粘贴键。仍检查林夕内部已配置的快捷键冲突。
+        // 历史未开启时不占用全局粘贴键。仍检查应用内部已配置的快捷键冲突。
         let reserved = HotKeyAction.allCases.filter { $0 != action && (shouldRegister($0) || action == .history) }
         if reserved.contains(where: { other in
             let keys = other.combinations(for: preferences.shortcut(for: other))
@@ -446,7 +453,7 @@ extension WindowPeek: SPUStandardUserDriverDelegate {
         DispatchQueue.main.async {
             self.checkUpdates.badge = .updates(count: 1)
             if !NSApp.isActive, let screen = NSScreen.main {
-                self.notice("林夕有新版本，点菜单栏的“检查更新…”查看", screen: screen)
+                self.notice("「\(AppBrand.name)」有新版本，点菜单栏的“检查更新…”查看", screen: screen)
             }
         }
     }

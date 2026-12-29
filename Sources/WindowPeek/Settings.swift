@@ -62,7 +62,7 @@ final class Preferences: ObservableObject {
         do {
             defaults.set(try JSONEncoder().encode(value), forKey: key)
         } catch {
-            NSLog("林夕无法保存快捷键：%@", error.localizedDescription)
+            NSLog("%@ 无法保存快捷键：%@", AppBrand.name, error.localizedDescription)
         }
     }
 
@@ -96,7 +96,9 @@ private enum SettingsPage: String, CaseIterable {
     case thermal = "风扇与温度"
     case memory = "系统监控"
     case excluded = "排除应用"
-    case about = "关于林夕"
+    case about = "关于"
+
+    var title: String { self == .about ? rawValue + AppBrand.name : rawValue }
 
     var symbol: String {
         switch self {
@@ -177,7 +179,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered, defer: false
             )
-            panel.title = "\(selection.page.rawValue) — 林夕设置"
+            panel.title = "\(selection.page.title) — \(AppBrand.name)设置"
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
             panel.isReleasedWhenClosed = false
@@ -222,7 +224,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         if shortcutIssue != nil { shortcutIssue = nil }
         if additionNotice != nil { additionNotice = nil }
         selection.page = page
-        window?.title = "\(page.rawValue) — 林夕设置"
+        window?.title = "\(page.title) — \(AppBrand.name)设置"
     }
 
     fileprivate func run(_ action: HotKeyAction) {
@@ -394,7 +396,7 @@ private struct SettingsView: View {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable().frame(width: iconSize, height: iconSize).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("林夕").font(.system(size: 16, weight: .semibold))
+                    Text(AppBrand.name).font(.system(size: 16, weight: .semibold))
                     if dark, let version {
                         Text("版本 \(version)").font(.system(size: 11.5))
                             .foregroundStyle(Color.settingsSecondary)
@@ -444,7 +446,7 @@ private struct SettingsView: View {
         } label: {
             HStack(spacing: 10) {
                 SettingsIcon(page.symbol, color)
-                Text(page.rawValue).font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                Text(page.title).font(.system(size: 13.5, weight: selected ? .semibold : .regular))
                     .foregroundStyle(dark && selected ? Color(settingsRGB: 0xD6FFEF) : Color.primary)
                 Spacer()
             }
@@ -643,7 +645,7 @@ private struct SettingsDetail: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(active.rawValue).font(.system(size: scheme == .dark ? 20 : 18, weight: .semibold))
+            Text(active.title).font(.system(size: scheme == .dark ? 20 : 18, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             switch active {
@@ -727,7 +729,7 @@ private struct SettingsDetail: View {
         .padding(.top, scheme == .dark ? 8 : 0)
         if !ready {
             DisclosureGroup("已经授权，仍无法使用？") {
-                Text("请重新打开林夕。仍未生效时，在「隐私与安全性」中移除旧条目，再添加「应用程序」中的林夕。")
+                Text("请重新打开\(AppBrand.name)。仍未生效时，在「隐私与安全性」中移除旧条目，再添加「应用程序」中的\(AppBrand.name)。")
                     .foregroundStyle(Color.settingsSecondary).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }.font(.callout)
@@ -781,7 +783,7 @@ private struct SettingsDetail: View {
         let selected = full && (controller.recording ?? interaction.previewAction) == action
         let item: (title: String, detail: String, icon: String, color: Color) = switch action {
         case .overview: ("窗口管理", "查看、搜索与切换窗口", "rectangle.on.rectangle", .blue)
-        case .snip: ("截图", "框选区域或截取整个窗口", "viewfinder", .teal)
+        case .snip: ("截图", "截取区域或窗口，识别文字或滚动截图", "viewfinder", .teal)
         case .memory: ("系统监控", "查看实时网速、内存和进程详情", "waveform.path.ecg", .green)
         case .history: ("剪贴板历史", "开启记录后可搜索并粘贴历史内容", "doc.on.clipboard", .purple)
         case .pin: ("从剪贴板贴图", "截图时贴出选区，平时贴出图片或文字", "pin.fill", .orange)
@@ -1000,7 +1002,7 @@ private struct SettingsDetail: View {
                 guide("移动与缩放", "arrow.up.left.and.arrow.down.right", .blue, "拖动移位，滚轮或双指缩放")
                 guide("调节透明度", "circle.lefthalf.filled", .purple, "按住 ⌥ 滚动")
                 guide("另存为 PNG", "square.and.arrow.down", .teal, "⌘ S")
-                guide("隐藏全部贴图", "eye.slash", .orange, "菜单栏 → 林夕 → 隐藏全部贴图")
+                guide("隐藏全部贴图", "eye.slash", .orange, "菜单栏 → \(AppBrand.name) → 隐藏全部贴图")
                 guide("关闭贴图", "xmark", .gray, "双击或 Esc")
                 rowDivider
                 DisclosureGroup("右键菜单", isExpanded: $interaction.showingPinMenu) {
@@ -1010,6 +1012,8 @@ private struct SettingsDetail: View {
                 }.padding(.vertical, 9)
             } else {
                 guide("选取窗口或区域", "rectangle.dashed", .teal, "单击窗口、拖动框选或 ⌘ A 全屏")
+                guide("识别文字", "text.viewfinder", .blue, "点按选区上方的「识别文字」，拖选或校对后复制")
+                guide("滚动截图", "arrow.up.and.down.square", .teal, "标注前点按「滚动截图」，向下滚动后点按「完成」")
                 guide("标注前微调", "arrowkeys", .blue, "方向键移动 1 像素，按住 ⇧ 移动 10 像素")
                 DisclosureGroup(isExpanded: $interaction.showingPinShortcut) {
                     guide("编辑文字时", "textformat", .indigo, "⌘ P 贴图，Esc 取消文字编辑")
@@ -1079,7 +1083,7 @@ private struct SettingsDetail: View {
                         .shadow(color: .black.opacity(0.18), radius: 5, y: 2).offset(y: dark ? 97 : -18)
                 }
                 .accessibilityHidden(true)
-            Text("林夕").font(.system(size: 23, weight: .bold)).padding(.top, dark ? 66 : 24)
+            Text(AppBrand.name).font(.system(size: 23, weight: .bold)).padding(.top, dark ? 66 : 24)
             Text("版本 \(version) (\(build))").foregroundStyle(Color.settingsSecondary)
                 .textSelection(.enabled).padding(.top, 8)
             SettingsSection {

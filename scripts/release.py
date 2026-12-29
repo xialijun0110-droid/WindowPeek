@@ -1,4 +1,4 @@
-"""WindowPeek 正式版发布。仅依赖 macOS、Xcode 命令行工具及 gh。"""
+"""星期五正式版发布。仅依赖 macOS、Xcode 命令行工具及 gh。"""
 import argparse
 import base64
 import hashlib
@@ -20,6 +20,8 @@ FEED = URL + "/releases/latest/download/appcast.xml"
 MIRROR_REF = "refs/heads/updates"
 MIRROR_MARKER = ".windowpeek-mirror"
 PLIST = "Resources/Info.plist"
+PRODUCT = "星期五"
+APP_FILE = PRODUCT + ".app"
 SIGNING_IDENTITY = "Resources/SigningIdentity.txt"
 START, END = "<!-- release:start -->", "<!-- release:end -->"
 ARCHS = ("arm64", "x86_64")
@@ -121,8 +123,10 @@ def inspect_dmg(dmg, info, mount, fingerprint, local_signing=True):
     # 从将要上传的实际 DMG 读取签名，不依赖构建目录中的散装应用。
     run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
     try:
-        app = mount / "WindowPeek.app"
-        require(app.is_dir() and not app.is_symlink(), "磁盘映像中缺少 WindowPeek.app")
+        app = mount / APP_FILE
+        require(info["CFBundleDisplayName"] == info["CFBundleName"] == PRODUCT, "应用名称不匹配")
+        require(app.is_dir() and not app.is_symlink() and list(mount.glob("*.app")) == [app],
+                f"磁盘映像中必须仅包含一个 {APP_FILE}")
         require(plistlib.loads((app / "Contents/Info.plist").read_bytes()) == info, "应用版本或配置不一致")
         require(set(output("lipo", "-archs", app / "Contents/MacOS/WindowPeek").split()) == set(ARCHS),
                 "需要同时包含 Apple 芯片和 Intel 架构")
@@ -155,8 +159,17 @@ def inspect_dmg(dmg, info, mount, fingerprint, local_signing=True):
         run("hdiutil", "detach", mount)
 
 
+def package_name(version):
+    return f"{PRODUCT}-{version}.dmg"
+
+
+def update_filename(version):
+    # 旧客户端按此文件名严格匹配主、备地址，改名会使备用下载失效。
+    return f"WindowPeek-{version}.dmg"
+
+
 def download_url(version):
-    return f"{URL}/releases/download/v{version}/WindowPeek-{version}.dmg"
+    return f"{URL}/releases/download/v{version}/{update_filename(version)}"
 
 
 def mirror_version(data):
@@ -174,27 +187,29 @@ def mirror_version(data):
 
 def installation(version, rule, identity, notarized, local_signing=False):
     link = download_url(version)
-    text = f"""**[下载林夕 {version}]({link})** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256]({URL}/releases/tag/v{version})
+    text = f"""**[下载{PRODUCT} {version}]({link})** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256]({URL}/releases/tag/v{version})
 
 ## 安装
 
-1. 打开下载的 DMG，将 **林夕**（文件名 `WindowPeek.app`）拖入「应用程序」，然后推出安装盘。
-2. 在「应用程序」里双击 **林夕**。{'' if notarized else '如果看到“Apple 无法验证”，按下方说明处理。'}
-3. 在林夕设置中按需开启「屏幕录制」以显示缩略图和截图，开启「辅助功能」以切换到指定窗口。若权限未生效，退出并重新打开应用。"""
+1. 如果「应用程序」里已有 `WindowPeek.app`，请先保存贴图并退出旧版。确认没有同名应用后，将旧版重命名为 `{APP_FILE}`，避免保留两份。
+2. 打开 DMG，把 `{APP_FILE}` 拖入「应用程序」。升级时选择「替换」，然后推出安装盘。
+3. 在「应用程序」里双击 **{PRODUCT}**。{'' if notarized else '如果看到“Apple 无法验证”，按下方说明处理。'}
+4. 在{PRODUCT}设置中按需开启「屏幕录制」和「辅助功能」。若权限未生效，退出并重新打开应用。"""
     if notarized:
         return text
     if local_signing:
         text += ("\n\n从 1.1.3 或更早版本升级时，macOS 可能需要重新授权。若系统开关已打开但应用仍显示"
-                 "「去开启」，请先退出林夕，在「隐私与安全性」中移除相应权限下的林夕或 WindowPeek 旧记录，"
+                 f"「去开启」，请先退出{PRODUCT}，在「隐私与安全性」中移除相应权限下的旧记录，"
                  "再添加「应用程序」里的新版并按需开启。")
-    command = ('(app=/Applications/WindowPeek.app; [ ! -L "$app" ] && /usr/bin/codesign --verify '
+    command = (f'(app="/Applications/{APP_FILE}"; [ ! -L "$app" ] && /usr/bin/codesign --verify '
                f'--deep --strict --all-architectures -R={shlex.quote(rule)} "$app" && '
                '/usr/bin/xattr -drs com.apple.quarantine "$app")')
     template = Path(__file__).with_name("first-open.md.in").read_text()
     signing = "使用本地签名，尚未获得 Apple Developer ID 签名和公证" if identity == "-" else "尚未经过 Apple 公证"
     if local_signing:
         signing = "使用固定的自签名证书，尚未获得 Apple Developer ID 签名和公证"
-    first_open = template.format(version=version, url=URL, command=command, signing=signing).strip()
+    first_open = template.format(product=PRODUCT, app_file=APP_FILE, version=version, url=URL,
+                                 command=command, signing=signing).strip()
     require(first_open.count(command) == 1, "首次打开说明必须包含唯一的校验命令")
     return text + "\n\n" + first_open
 
@@ -276,6 +291,8 @@ class GitHub:
                 "GitHub 附件清单不匹配")
         for asset in assets:
             file = files[asset["name"]]
+            if asset["name"] == update_filename(tag[1:]):
+                require(asset.get("label") == package_name(tag[1:]), "安装包显示名称不匹配")
             require(asset["state"] == "uploaded" and asset["size"] == file.stat().st_size,
                     f"{file.name} 上传不完整")
             if draft:
@@ -305,7 +322,7 @@ class GitHub:
         """只接收已验签并与正式版公开下载逐字节核对过的附件，支持原样重试。"""
         feed = files["appcast.xml"].read_bytes()
         version, build = mirror_version(feed)
-        dmg = f"WindowPeek-{version}.dmg"
+        dmg = update_filename(version)
         require(set(files) == {"appcast.xml", dmg}, "镜像附件与版本不符")
 
         # 直接写 Git 对象，避免受 .gitignore、换行转换及 LFS 过滤影响，不切换工作区。
@@ -352,8 +369,11 @@ class GitHub:
         require(clean_head() == base and self.refs(tag) == refs and not self.releases(tag),
                 "构建期间本地或远端状态发生变化，已停止")
         print("创建草稿并逐字节复核附件…", flush=True)
-        run(self.gh, "release", "create", tag, *files.values(), "--repo", REPO, "--draft", "--target", "main",
-            "--title", "林夕 " + tag[1:], "--notes-file", notes)
+        # GitHub 的显示标签和下载地址分开维护，同一份 DMG 只上传一次。
+        label = package_name(tag[1:])
+        assets = [f"{file}#{label}" if name == update_filename(tag[1:]) else file for name, file in files.items()]
+        run(self.gh, "release", "create", tag, *assets, "--repo", REPO, "--draft", "--target", "main",
+            "--title", PRODUCT + " " + tag[1:], "--notes-file", notes)
         ids = self.releases(tag)
         require(len(ids) == 1, "无法定位本次创建的唯一草稿")
         rid = ids[0]
@@ -429,7 +449,7 @@ def release(args):
                 env["SPARKLE_ARCHIVE"] = str(Path(env["SPARKLE_ARCHIVE"]).resolve())
             print(f"构建 {tag}，构建号 {info['CFBundleVersion']}…", flush=True)
             run("./build.sh", artifacts, cwd=source, env=env)
-            dmg = artifacts / f"WindowPeek-{args.version}.dmg"
+            dmg = artifacts / package_name(args.version)
             feed = artifacts / "appcast.xml"
             if not args.dry_run:
                 check_feed(feed, info, dmg, download_url(args.version))
@@ -449,14 +469,16 @@ def release(args):
                 print("以下为临时签名预演，未校验正式证书、签署 Sparkle 更新或推送发布。预演校验值不可用于正式包。")
                 print(body.read_text())
                 return
-            github.publish(source, base, refs, tag, body, {dmg.name: dmg, feed.name: feed})
+            # 仅对发布临时目录中的文件使用兼容路径，文件内容和签名不变。
+            asset = dmg.rename(artifacts / update_filename(args.version))
+            github.publish(source, base, refs, tag, body, {asset.name: asset, feed.name: feed})
         finally:
             # 仅移除本次创建的临时工作树，绝不清理当前项目中的用户文件。
             run("git", "worktree", "remove", "--force", source)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(prog="./release.sh", description="构建并发布 WindowPeek 正式版")
+    parser = argparse.ArgumentParser(prog="./release.sh", description="构建并发布星期五正式版")
     parser.add_argument("version", help="新版本号，例如 1.2.0")
     parser.add_argument("--dry-run", action="store_true", help="本机试打包，不签署更新或访问 GitHub 发布接口")
     parser.add_argument("--notes-file", type=Path, help="公开发布的 Markdown 更新说明")

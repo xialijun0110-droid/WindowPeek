@@ -61,7 +61,7 @@ final class FanController: ObservableObject {
         }
         checkStatus()
         if availability == .notFound && message == nil {
-            message = "系统尚未识别调速服务，请确认林夕已安装到「应用程序」，再重试。"
+            message = "系统尚未识别调速服务，请确认\(AppBrand.name)已安装到「应用程序」，再重试。"
         }
     }
 
@@ -81,7 +81,7 @@ final class FanController: ObservableObject {
         checkStatus()
         guard canRefreshHelper, !active, !busy, connection == nil, availability == .enabled else { return }
         guard FanIPC.bundledHelperIsValid(in: Bundle.main.bundleURL) else {
-            message = "无法验证调速服务签名，请重新安装林夕。"
+            message = "无法验证调速服务签名，请重新安装\(AppBrand.name)。"
             return
         }
         refreshingHelper = true

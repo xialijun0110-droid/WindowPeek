@@ -71,36 +71,60 @@ extension MemoryScope {
 
 struct MemoryFilters: View {
     @Binding var scope: MemoryScope
-    @Namespace private var indicator
+    @PanelState private var pressed: MemoryScope?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
+        let scopes = MemoryScope.allCases
+        let highlighted = pressed ?? scope
         HStack(spacing: 0) {
-            ForEach(MemoryScope.allCases, id: \.self) { item in
+            ForEach(scopes, id: \.self) { item in
                 let active = scope == item
-                Button { scope = item } label: {
+                Button { if !active { scope = item } } label: {
                     HStack(spacing: 4) {
                         Image(systemName: item.icon).foregroundStyle(item.tint)
                             .font(.system(size: 12)).accessibilityHidden(true)
                         Text(item.rawValue).font(.callout.weight(active ? .semibold : .regular))
                             .lineLimit(1).fixedSize()
                     }
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .background {
-                        if active {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(.white.opacity(scheme == .dark ? 0.15 : 0.94))
-                                .shadow(color: .black.opacity(0.09), radius: 1.5, y: 1)
-                                .matchedGeometryEffect(id: "active", in: indicator)
-                        }
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(FilterPress(item: item, pressed: $pressed))
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
-        }.padding(3)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scope)
-            .accessibilityElement(children: .contain).accessibilityLabel("筛选应用")
+        }
+        .background {
+            // 只移动同一个选中底色，快速反向时从当前位置接续。
+            GeometryReader { geo in
+                let width = geo.size.width / CGFloat(scopes.count)
+                let index = scopes.firstIndex(of: highlighted) ?? 0
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.white.opacity(scheme == .dark ? 0.15 : 0.94))
+                    .shadow(color: .black.opacity(0.09), radius: 1.5, y: 1)
+                    .frame(width: width)
+                    .offset(x: CGFloat(index) * width * (direction == .rightToLeft ? -1 : 1))
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.17), value: highlighted)
+            }
+        }
+        .padding(3)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain).accessibilityLabel("筛选应用")
+    }
+
+    // 按下时只移动底色。松开确认、拖出取消和键盘操作仍由 Button 处理。
+    private struct FilterPress: ButtonStyle {
+        let item: MemoryScope
+        @Binding var pressed: MemoryScope?
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.onChange(of: configuration.isPressed) { _, down in
+                if down { pressed = item }
+                else if pressed == item { pressed = nil }
+            }
+        }
     }
 }
 

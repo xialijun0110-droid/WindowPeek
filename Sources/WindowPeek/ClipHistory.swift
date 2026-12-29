@@ -249,7 +249,7 @@ final class ClipHistory: ObservableObject {
         guard !secureInput, !ClipPolicy.excluded(bundle, by: excluded) else { return }
         // 系统设为「询问」后，不在每次复制时反复触发权限弹窗。
         if #available(macOS 15.4, *), board.accessBehavior == .alwaysDeny || board.accessBehavior == .ask {
-            if accessWarning == nil { accessWarning = "请在系统设置的「粘贴自其他 App」中允许林夕访问，然后重新复制。" }
+            if accessWarning == nil { accessWarning = "请在系统设置的「粘贴自其他 App」中允许\(AppBrand.name)访问，然后重新复制。" }
             return
         }
         if accessWarning != nil { accessWarning = nil }
