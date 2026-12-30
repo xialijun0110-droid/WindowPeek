@@ -42,30 +42,54 @@
 
 </details>
 
-## 界面预览
+## 截图贴图
 
-点击截图查看原图。图中的快捷键为自定义示例，可在「设置 → 快捷键」中修改。
+按 <kbd>⌥ ⇧ A</kbd>，点选窗口或拖动框选区域。文字识别和长图拼接都在本机完成。
+
+| 识别文字（OCR） | 滚动长截图 |
+| :---: | :---: |
+| [![在西湖游记原图中选中文字，右侧打开校对面板](docs/screenshots/ocr.png)](docs/screenshots/ocr.png) | [![向下滚动游记，右侧显示已拼接的内容和当前选区](docs/screenshots/scroll-progress.png)](docs/screenshots/scroll-progress.png) |
+| 在原图上拖选文字，或在右侧校对、合并断行后复制。 | 标注前点「滚动截图」，向下滚动后点「完成」。[预览界面](docs/screenshots/scroll-preview.png) · [完整长图](docs/screenshots/scroll-result.png) |
+| **截图标注** | **悬浮贴图** |
+| [![用矩形、箭头和荧光笔标出标题与步行距离](docs/screenshots/annotation.png)](docs/screenshots/annotation.png) | [![西湖游记贴在屏幕上，悬浮工具条已锁定贴图](docs/screenshots/pinned-image.png)](docs/screenshots/pinned-image.png) |
+| 用箭头、荧光笔或马赛克标注，按回车复制。 | 按 <kbd>P</kbd> 贴出选区，或按 <kbd>⌥ ⇧ V</kbd> 贴出已复制的图片或[短文字](docs/screenshots/pinned-text.png)。 |
+
+## 窗口管理
+
+按 <kbd>⌥ Tab</kbd> 打开窗口总览，输入应用名或窗口标题，按回车切换。
+
+[![窗口总览中选中了第二个窗口，缩略图下方显示应用内存占用](docs/screenshots/window-overview.png)](docs/screenshots/window-overview.png)
+
+在「设置 → **排除应用**」中搜索应用，打开右侧开关即可将它从总览中隐藏。手动截图仍会包含屏幕上的可见内容。
+
+<p align="center">
+  <a href="docs/screenshots/exclusions.png"><img src="docs/screenshots/exclusions.png" width="560" alt="已排除列表中有备忘录、邮件和信息三个应用"></a>
+</p>
+
+## 剪贴板历史
+
+在「设置 → 剪贴板」开启记录后，按 <kbd>⌘ ⇧ V</kbd> 搜索复制过的文字、图片和文件，选中卡片后按回车粘贴。历史默认关闭，开启后在本机加密保存。
+
+[![剪贴板历史中选中了收藏的行程卡片，旁边是图片、文件和文字](docs/screenshots/clipboard-history.png)](docs/screenshots/clipboard-history.png)
+
+## 菜单栏监控
+
+| 系统监控 | 风扇与温度 |
+| :---: | :---: |
+| 按 <kbd>⌥ ⇧ M</kbd> 查看网速和内存，按 CPU 或内存占用查找进程。 | 点菜单栏风扇图标，查看风扇转速和 CPU、GPU 温度。 |
+| [![网速和内存趋势，以及按内存排序的进程列表](docs/screenshots/system-monitor.png)](docs/screenshots/system-monitor.png) | [![系统自动调速下的左右风扇转速和各核心温度](docs/screenshots/fan-temperature.png)](docs/screenshots/fan-temperature.png) |
+
+图中使用示例数据。风扇默认由 macOS 调速，实验性手动调速仅支持符合条件的 `MacBookPro18,3`，详见 [2.3.1 使用说明](https://github.com/xialijun0110-droid/WindowPeek/blob/v2.3.1/README.md#风扇与温度)。
+
+<details>
+<summary>通用与快捷键设置 · 查看权限、登录启动和改键示例</summary>
+
+在「通用」中检查屏幕录制和辅助功能权限，设置登录启动和自动更新。要修改上文的默认快捷键，在「快捷键」中点按当前组合键，再按下新组合键。
 
 | 通用 | 快捷键 |
 | :---: | :---: |
-| [![通用设置中的系统权限、登录启动与自动更新](docs/screenshots/general.png)](docs/screenshots/general.png) | [![全局快捷键与键盘示意图](docs/screenshots/shortcuts.png)](docs/screenshots/shortcuts.png) |
-| **窗口管理** | **截图贴图** |
-| [![窗口切换方式和缩略图布局](docs/screenshots/windows.png)](docs/screenshots/windows.png) | [![截图标注、文字识别与滚动截图](docs/screenshots/capture.png)](docs/screenshots/capture.png) |
-| **剪贴板** | **风扇与温度** |
-| [![剪贴板历史、保留时间与隐私设置](docs/screenshots/clipboard.png)](docs/screenshots/clipboard.png) | [![CPU 温度趋势与风扇转速](docs/screenshots/fans.png)](docs/screenshots/fans.png) |
-| **系统监控** | **排除应用** |
-| [![菜单栏网速和内存预览、高占用提醒与应用保护](docs/screenshots/monitor.png)](docs/screenshots/monitor.png) | [![选择不在窗口总览中显示的应用](docs/screenshots/exclusions.png)](docs/screenshots/exclusions.png) |
+| [![通用设置中的系统权限、登录启动与自动更新](docs/screenshots/general.png)](docs/screenshots/general.png) | [![自定义全局快捷键与键盘示意图](docs/screenshots/shortcuts.png)](docs/screenshots/shortcuts.png) |
 
-## 默认快捷键
-
-| 快捷键 | 操作 |
-| --- | --- |
-| ⌥ Tab | 按应用名或窗口标题搜索，按回车切换窗口 |
-| ⌥ ⇧ A | 框选区域后，点「识别文字」在本机提取文字，或点「滚动截图」后向下滚动 |
-| ⌥ ⇧ V | 将截图选区、已复制的图片或短文字置顶显示 |
-| ⌘ ⇧ V | 搜索并粘贴剪贴板历史，需先在「设置 → 剪贴板」开启记录 |
-| ⌥ ⇧ M | 查看实时网速，按 CPU 或内存占用查找进程 |
-
-剪贴板历史默认关闭，开启后在本机加密保存。风扇默认由 macOS 调速，实验性手动调速仅支持符合条件的 `MacBookPro18,3`，详见 [2.3.1 使用说明](https://github.com/xialijun0110-droid/WindowPeek/blob/v2.3.1/README.md#风扇与温度)。
+</details>
 
 [构建与发布](https://github.com/xialijun0110-droid/WindowPeek/blob/v2.3.1/README.md#维护者发布) · [非商业许可](LICENSE) · Sparkle 适用其随附许可证。
