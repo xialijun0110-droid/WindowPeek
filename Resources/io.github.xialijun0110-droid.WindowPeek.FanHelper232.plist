@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.xialijun0110-droid.WindowPeek.FanHelper232</string>
+  <key>BundleProgram</key><string>Contents/MacOS/FanHelper232</string>
+  <key>MachServices</key>
+  <dict>
+    <key>io.github.xialijun0110-droid.WindowPeek.FanHelper232</key><true/>
+  </dict>
+</dict>
+</plist>

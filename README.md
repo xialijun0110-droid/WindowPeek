@@ -79,7 +79,16 @@
 | 按 <kbd>⌥ ⇧ M</kbd> 查看网速和内存，按 CPU 或内存占用查找进程。 | 点菜单栏风扇图标，查看风扇转速和 CPU、GPU 温度。 |
 | [![网速和内存趋势，以及按内存排序的进程列表](docs/screenshots/system-monitor.png)](docs/screenshots/system-monitor.png) | [![系统自动调速下的左右风扇转速和各核心温度](docs/screenshots/fan-temperature.png)](docs/screenshots/fan-temperature.png) |
 
-图中使用示例数据。风扇默认由 macOS 调速，实验性手动调速仅支持符合条件的 `MacBookPro18,3`，详见 [2.3.1 使用说明](https://github.com/xialijun0110-droid/WindowPeek/blob/v2.3.1/README.md#风扇与温度)。
+图中使用示例数据。风扇默认由 macOS 自动调速。实验性调速仅支持符合条件的 M1 Pro 机型（`MacBookPro18,3`）。
+
+<details>
+<summary>风扇调速 · 从旧版升级与温度保护</summary>
+
+仅查看温度和转速无需授权。若旧版已授权调速，建议升级前先切回「系统自动」，再点「取消调速服务」。升级后如需调速，请在「设置 → 风扇与温度」授权新版服务，避免同时使用多个调速工具。
+
+两侧风扇的目标转速都设为各自的硬件上限时，CPU 或 GPU 温度达到 85°C 仍可应用最大转速。其他手动档位保留 85°C 限制。系统热压力过高或温度读数不完整时，两种模式都会停止调速或拒绝应用。
+
+</details>
 
 <details>
 <summary>通用与快捷键设置 · 查看权限、登录启动和改键示例</summary>

@@ -147,11 +147,6 @@ struct FanControls: View {
                             ForEach(controller.samples, id: \.index) { fan in
                                 speedRow(fan)
                             }
-                            if authorized && !occupied && !controller.legacyHelper {
-                                hint(controller.active ? "点「应用」后生效。温度过高时恢复系统自动调速。"
-                                     : "首次调速请勿低于当前转速，点「应用」后生效。")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
                         }.transition(.opacity)
                     }
                 }.clipped()
@@ -211,7 +206,7 @@ struct FanControls: View {
             Spacer(minLength: 4)
             if controller.busy {
                 ProgressView().controlSize(.small)
-            } else if authorized && !controller.active {
+            } else if authorized && !controller.active && !controller.legacyHelper {
                 Button("检查调速服务", systemImage: "arrow.clockwise") {
                     controller.checkHelper()
                 }.labelStyle(.iconOnly).buttonStyle(.borderless).help("检查调速服务")

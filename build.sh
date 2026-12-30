@@ -73,12 +73,12 @@ cp "$build/sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/WindowPeek.icns LICENSE "$app/Contents/Resources/"
 ditto Sources/WindowPeek/SettingsArt "$app/Contents/Resources/SettingsArt"
-helperID="$account.FanHelper"
-helper="$app/Contents/MacOS/FanHelper"
+helperID="$account.FanHelper232"
+helper="$app/Contents/MacOS/FanHelper232"
 daemon="Resources/$helperID.plist"
 plutil -lint "$daemon"
 if [[ "$(plutil -extract Label raw "$daemon")" != "$helperID" ||
-      "$(plutil -extract BundleProgram raw "$daemon")" != "Contents/MacOS/FanHelper" ||
+      "$(plutil -extract BundleProgram raw "$daemon")" != "Contents/MacOS/FanHelper232" ||
       "$(plutil -extract MachServices raw -expect dictionary "$daemon")" != "$helperID" ||
       "$(/usr/libexec/PlistBuddy -c "Print :MachServices:$helperID" "$daemon")" != true ]] ||
    plutil -type RunAtLoad "$daemon" &>/dev/null || plutil -type KeepAlive "$daemon" &>/dev/null; then

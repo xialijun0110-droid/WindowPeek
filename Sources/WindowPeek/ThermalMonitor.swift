@@ -144,7 +144,7 @@ final class ThermalMonitor: NSObject, ObservableObject {
                 // 快速关开时，新一轮首采样可能被旧请求挡住。丢弃过期读数后按当前开关状态补采。
                 guard self.generation == ticket else { self.refresh(); return }
                 self.reading = sample
-                self.control.update(fans)
+                self.control.update(fans, reading: sample)
                 self.updateLabel(sample)
             }
         }

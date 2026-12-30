@@ -10,7 +10,8 @@ private final class SimulatedFans: FanHardware {
     var writes = 0
     var restoreAttempts = [Int]()
     var onWait: (() -> Void)?
-    var hot = false
+    var cpu = 63.0
+    var gpu = 63.0
     var sensorCount = 12
     var failedTarget: Int?
     var rejectRestore = false
@@ -24,8 +25,10 @@ private final class SimulatedFans: FanHardware {
                                       wait: { [unowned self] in onWait?() })
 
     func read() -> ThermalReading {
-        .init(fans: [], sensors: (0..<sensorCount).map {
-            .init(name: "区\($0)", celsius: hot && $0 == 0 ? 85 : 63, group: $0 < 10 ? "CPU" : "GPU")
+        // 单个温区偏高时，平均温度仍可能远低于保护阈值。
+        .init(fans: [], sensors: (0..<sensorCount).map { index in
+            let value = index == 0 ? cpu : (index == 10 ? gpu : 63)
+            return .init(name: "区\(index)", celsius: value, group: index < 10 ? "CPU" : "GPU")
         })
     }
 
@@ -55,6 +58,7 @@ private final class SimulatedFans: FanHardware {
     }
 
     func enter() -> FanResult { service.apply([3200, 3600], from: owner) }
+    func maximum() -> FanResult { service.apply([5779, 6241], from: owner) }
 }
 
 struct FanControlCoreTests {
@@ -205,15 +209,121 @@ struct FanControlCoreTests {
     @Test func incompleteTemperatureOrPressureRejectsControl() {
         let device = SimulatedFans()
         device.sensorCount = 11
-        #expect(device.enter() == .hot)
+        #expect(device.enter() == .missingSensors)
         device.sensorCount = 12
         device.pressure = .serious
-        #expect(device.enter() == .hot)
+        #expect(device.enter() == .thermalPressure)
         device.pressure = .nominal
         #expect(device.enter() == .applied)
-        device.hot = true
-        #expect(device.service.watch() == .hot)
+        device.cpu = 85
+        #expect(device.service.watch() == .manualLimit)
         #expect(device.modes == [0, 0])
+    }
+
+    @Test func onlyBothHardwareMaximaCanRunAboveManualLimit() {
+        let device = SimulatedFans()
+        device.cpu = 86.2
+        for request in [[5778, 6241], [5779, 6240], [3200, 3600]] {
+            #expect(device.service.apply(request, from: device.owner) == .manualLimit)
+        }
+        #expect(device.writes == 0)
+        #expect(device.maximum() == .applied)
+        device.actual = device.targets
+        device.pressure = .fair
+        device.gpu = 91
+        #expect(device.service.watch() == .applied)
+        #expect(device.service.heartbeat(device.owner) == .applied)
+        #expect(device.targets == [5779, 6241])
+        #expect(device.modes == [1, 1])
+        #expect(device.service.disconnect(device.owner) == .restored)
+        #expect(device.modes == [0, 0])
+    }
+
+    @Test func changingModesUsesNewTargetsAndNeverWritesLowerSpeedsWhenHot() {
+        let device = SimulatedFans()
+        device.gpu = 84.9
+        #expect(device.enter() == .applied)
+        device.gpu = 85
+        #expect(device.maximum() == .applied)
+        #expect(device.enter() == .manualLimit)
+        #expect(device.targets == [5779, 6241])
+        #expect(device.modes == [0, 0])
+        device.gpu = 75
+        #expect(device.service.watch() == .manualLimit)
+        #expect(device.modes == [0, 0])
+        // 降温不会自动重放旧请求。系统尚未降低目标时，首次接管仍不得降速。
+        #expect(device.enter() == .range)
+        device.targets = device.actual
+        #expect(device.enter() == .applied)
+    }
+
+    @Test func malformedRequestCannotBypassActiveSessionProtection() {
+        let device = SimulatedFans()
+        #expect(device.enter() == .applied)
+        device.cpu = 85
+        #expect(device.service.apply([5779], from: device.owner) == .manualLimit)
+        #expect(device.modes == [0, 0])
+    }
+
+    @Test func maximumStillRequiresCompleteValidSensors() {
+        for temperature in [0, -1, 126, Double.infinity, .nan] {
+            let device = SimulatedFans()
+            device.gpu = temperature
+            #expect(device.maximum() == .missingSensors)
+            #expect(device.writes == 0)
+        }
+        let device = SimulatedFans()
+        device.sensorCount = 11
+        #expect(device.maximum() == .missingSensors)
+        #expect(device.writes == 0)
+        device.sensorCount = 13
+        #expect(device.maximum() == .applied)
+        device.sensorCount = 12
+        #expect(device.service.watch() == .missingSensors)
+        #expect(device.modes == [0, 0])
+    }
+
+    @Test func thermalPressurePreventsAndReleasesMaximum() {
+        for state in [ProcessInfo.ThermalState.serious, .critical] {
+            let device = SimulatedFans()
+            device.pressure = state
+            #expect(device.maximum() == .thermalPressure)
+            #expect(device.writes == 0)
+            device.pressure = .nominal
+            #expect(device.maximum() == .applied)
+            device.pressure = state
+            #expect(device.service.watch() == .thermalPressure)
+            #expect(device.modes == [0, 0])
+        }
+    }
+
+    @Test func maximumStillYieldsOnTimeoutOrStall() {
+        for heartbeat in [false, true] {
+            let device = SimulatedFans()
+            device.cpu = 90
+            #expect(device.maximum() == .applied)
+            device.now += .seconds(5)
+            if heartbeat { #expect(device.service.heartbeat(device.owner) == .applied) }
+            device.now += .seconds(5)
+            #expect(device.service.watch() == (heartbeat ? .hardware : .expired))
+            #expect(device.modes == [0, 0])
+        }
+    }
+
+    @Test func maximumRetriesRecoveryEvenWithoutCompleteReadings() {
+        let device = SimulatedFans()
+        device.cpu = 86.2
+        #expect(device.maximum() == .applied)
+        device.rejectRestore = true
+        device.pressure = .critical
+        #expect(device.service.watch() == .restoreFailed)
+        device.missing = true
+        #expect(device.service.watch() == .restoreFailed)
+        device.missing = false
+        device.rejectRestore = false
+        #expect(device.service.watch() == .thermalPressure)
+        #expect(device.modes == [0, 0])
+        #expect(!device.service.controlling)
     }
 
     @Test func partialWritesAndBadReadbackRollBothFansBack() {

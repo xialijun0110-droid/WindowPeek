@@ -10,7 +10,12 @@ final class FanController: ObservableObject {
     var canRefreshHelper: Bool { legacyHelper || probeFailed }
     @Published private(set) var active = false
     @Published private(set) var busy = false
-    @Published private(set) var message: String?
+    @Published private(set) var message: String? {
+        // 新的服务或恢复提示不得被上一条温度告警的自动清除逻辑覆盖。
+        didSet { thermalWarning = nil }
+    }
+    private var thermalWarning: ThermalWarning?
+    private var observedSensors = Set<String>()
     var supported: Bool { samples.map(\.index) == [0, 1] }
     private(set) lazy var hasHelper = FanIPC.bundledHelperIsValid(in: Bundle.main.bundleURL)
     var onRefresh: (() -> Void)?
@@ -23,11 +28,44 @@ final class FanController: ObservableObject {
     private var request = 0
     private var generation = 0
 
-    func update(_ fans: [FanSample]?) {
+    func update(_ fans: [FanSample]?, reading: ThermalReading) {
         samples = fans ?? []
         checkStatus()
         if !refreshingHelper && (active || busy) && (!supported || availability != .enabled) {
             end("调速条件发生变化，已断开连接。请核实风扇是否恢复系统自动。")
+        }
+        guard supported else { return }
+        let check = FanThermalCheck(reading, state: ProcessInfo.processInfo.thermalState,
+                                    required: active || thermalWarning != nil ? observedSensors : [],
+                                    enforceManualLimit: thermalWarning?.enforceManualLimit == true)
+        if let failure = check.failure {
+            if let warning = thermalWarning {
+                let text = warning.text(for: failure)
+                if message != text {
+                    message = text
+                    thermalWarning = warning
+                }
+            }
+        } else {
+            observedSensors = check.sensors
+            if thermalWarning != nil && FanControlCore.manualMask(samples) == 0 {
+                message = nil
+            }
+        }
+    }
+
+    private struct ThermalWarning {
+        let wasActive: Bool
+        let enforceManualLimit: Bool
+
+        func text(for failure: FanResult) -> String {
+            let reason: String
+            switch failure {
+            case .manualLimit: reason = "CPU 或 GPU 温度已达手动调速上限（\(FanThermalCheck.manualLimit)°C）"
+            case .thermalPressure: reason = "系统热压力过高"
+            default: reason = "CPU 或 GPU 温度读数不完整"
+            }
+            return reason + (wasActive ? "，已恢复系统自动调速。" : "，未应用目标转速。")
         }
     }
 
@@ -171,7 +209,7 @@ final class FanController: ObservableObject {
     // 只验证连接和版本，不创建调速会话，不发送任何模式或目标。
     func checkHelper() {
         checkStatus()
-        guard availability == .enabled, !busy, !active, connection == nil, connect() else { return }
+        guard availability == .enabled, !legacyHelper, !busy, !active, connection == nil, connect() else { return }
         message = nil
         send(.probe(nil))
     }
@@ -191,6 +229,7 @@ final class FanController: ObservableObject {
     func stop() {
         // 在退出、锁屏、休眠和关闭监控时断开。服务会在连接失效或心跳超时后独立恢复。
         end(nil)
+        observedSensors.removeAll()
         if !samples.isEmpty { samples = [] }
     }
 
@@ -285,7 +324,13 @@ final class FanController: ObservableObject {
             message = "当前转速已变化，请提高目标转速再试。"
         case .ready: end("调速服务响应异常，请重试。")
         case .occupied: end("调速服务正忙或风扇仍处于手动模式，请稍后核对。")
-        case .hot: end("温度偏高或温度读数不完整，已停止手动调速。")
+        case .manualLimit, .thermalPressure, .missingSensors:
+            let warning = ThermalWarning(wasActive: active, enforceManualLimit: result == .manualLimit)
+            end(warning.text(for: result))
+            thermalWarning = warning
+        case .hot:
+            end("旧版调速服务触发温度保护，请先更新调速服务。")
+            legacyHelper = true
         case .expired: end("连接超时，调速已停止。")
         case .unsupported: end("此设备未提供可用的调速接口。")
         case .hardware: end("风扇未确认目标转速，已停止调速。")

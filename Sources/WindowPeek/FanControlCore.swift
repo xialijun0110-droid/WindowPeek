@@ -2,6 +2,32 @@ import Foundation
 
 enum FanResult: Int32 {
     case applied, restored, unsupported, occupied, range, hot, hardware, expired, restoreFailed, moved, ready
+    // XPC 旧服务用 hot 表示所有温度异常。新状态只在末尾追加，保留原有编号。
+    case manualLimit, thermalPressure, missingSensors
+}
+
+struct FanThermalCheck {
+    static let manualLimit = 85
+    let sensors: Set<String>
+    let failure: FanResult?
+
+    init(_ reading: ThermalReading, state: ProcessInfo.ThermalState,
+         required: Set<String>, enforceManualLimit: Bool) {
+        let zones = reading.sensors.filter { $0.group == "CPU" || $0.group == "GPU" }
+        sensors = Set(zones.map(\.name))
+        guard state == .nominal || state == .fair else {
+            failure = .thermalPressure
+            return
+        }
+        guard zones.filter({ $0.group == "CPU" }).count == 10,
+              zones.filter({ $0.group == "GPU" }).count >= 2,
+              sensors.count == zones.count, required.isSubset(of: sensors),
+              zones.allSatisfy({ ThermalReader.validTemperature($0.celsius) }) else {
+            failure = .missingSensors
+            return
+        }
+        failure = enforceManualLimit && zones.contains { $0.celsius >= Double(Self.manualLimit) } ? .manualLimit : nil
+    }
 }
 
 protocol FanHardware: AnyObject {
@@ -40,19 +66,6 @@ final class FanControlCore {
         self.thermal = thermal
     }
 
-    private func canControl() -> Bool {
-        let state = thermal()
-        guard state == .nominal || state == .fair else { return false }
-        let readings = hardware.read().sensors.filter { $0.group == "CPU" || $0.group == "GPU" }
-        let available = Set(readings.map(\.name))
-        guard readings.filter({ $0.group == "CPU" }).count == 10,
-              readings.filter({ $0.group == "GPU" }).count >= 2,
-              readings.allSatisfy({ $0.celsius > 0 && $0.celsius < 85 }),
-              sensors.isSubset(of: available) else { return false }
-        sensors = available
-        return true
-    }
-
     static func valid(_ request: [Int], fans: [FanSample], initial: Bool) -> Bool {
         guard fans.map(\.index) == [0, 1], request.count == 2 else { return false }
         return zip(request, fans).allSatisfy { rpm, fan in
@@ -68,23 +81,43 @@ final class FanControlCore {
             zip(samples, targets).allSatisfy { $0.mode == 1 && abs($0.target - Double($1)) <= 1 }
     }
 
-    func apply(_ values: [Int], from client: UUID) -> FanResult {
-        guard owner == nil || owner == client else { return .occupied }
+    // 申请、换挡和巡检共用同一套保护。换挡时按将要写入的转速判断，
+    // 避免先用旧的低速目标拒绝升至最大。无效请求仍要检查当前会话。
+    private func check(request: [Int]? = nil) -> FanResult {
         if controlling {
-            let state = watch()
-            guard state == .applied else { return state }
+            // 恢复重试只需要读取风扇模式。部分传感器掉线时也不能中断重试。
+            guard let deadline else { return release(releaseReason) }
+            guard deadline > clock() else { return release(.expired) }
         }
         guard let fans = hardware.fanSamples(), fans.map(\.index) == [0, 1] else {
             return controlling ? release(.hardware) : .unsupported
         }
-        if !controlling {
+        if controlling {
+            guard matches(fans) else { return release(.moved) }
+            if stalled(fans) { return release(.hardware) }
+        } else {
             guard fans.allSatisfy({ $0.mode == 0 }) else { return .occupied }
             sensors.removeAll()
-        } else if !matches(fans) { return release(.moved) }
-        guard Self.valid(values, fans: fans, initial: !controlling) else { return .range }
-        guard canControl() else { return release(.hot) }
+        }
+        let next = request ?? targets
+        let valid = Self.valid(next, fans: fans, initial: !controlling)
+        guard valid || controlling else { return .range }
+        if !valid && request == nil { return release(.hardware) }
+        // 仅双侧精确匹配硬件上限才是最大档。不能使用回读时允许的 1 RPM 误差。
+        let atMaximum = zip(valid ? next : targets, fans).allSatisfy { Double($0) == $1.maximum }
+        let temperatures = FanThermalCheck(hardware.read(), state: thermal(), required: sensors,
+                                           enforceManualLimit: !atMaximum)
+        if let failure = temperatures.failure { return release(failure) }
+        sensors = temperatures.sensors
+        return valid ? .applied : .range
+    }
+
+    func apply(_ values: [Int], from client: UUID) -> FanResult {
+        guard owner == nil || owner == client else { return .occupied }
+        let result = check(request: values)
+        guard result == .applied else { return result }
         owner = client
-        for i in fans.indices {
+        for i in values.indices {
             // 即使切换命令报错也可能已部分生效，先记录恢复责任。
             if !touched.contains(i) {
                 touched.insert(i)
@@ -108,13 +141,7 @@ final class FanControlCore {
 
     @discardableResult func watch() -> FanResult {
         guard controlling else { return releaseReason }
-        guard let deadline else { return release(releaseReason) }
-        guard deadline > clock() else { return release(.expired) }
-        guard canControl() else { return release(.hot) }
-        guard let fans = hardware.fanSamples() else { return release(.hardware) }
-        guard matches(fans) else { return release(.moved) }
-        if stalled(fans) { return release(.hardware) }
-        return .applied
+        return check()
     }
 
     // 单独记录每只风扇连续低转速的时间。重复应用不能延长保护窗口。

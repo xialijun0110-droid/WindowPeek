@@ -59,6 +59,10 @@ final class ThermalReader {
         return reading
     }
 
+    static func validTemperature(_ value: Double) -> Bool {
+        value > 0 && value <= 125
+    }
+
     static func sample(chip: String, value: (String) -> Double?) -> ThermalReading {
         var fans: [ThermalReading.Fan] = []
         if let count = value("FNum"), (0...10).contains(count), count.rounded() == count {
@@ -73,7 +77,7 @@ final class ThermalReader {
         func add(_ group: String, _ name: String, keys: [String]) {
             for (index, key) in keys.enumerated() {
                 // 无数据时部分 SMC 返回 0 或异常高值，不能让它们影响平均温度。
-                guard let t = value(key), t > 0, t <= 125 else { continue }
+                guard let t = value(key), validTemperature(t) else { continue }
                 let label = keys.count == 1 ? name : "\(name) \(index + 1)"
                 sensors.append(.init(name: label, celsius: t, group: group))
             }

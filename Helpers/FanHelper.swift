@@ -98,6 +98,12 @@ private final class Session: NSObject, FanService {
             if service.terminating && !service.core.controlling { exit(0) }
         }
         timer.resume()
+        // 热压力变化时立即复查，仍保留每秒巡检。所有硬件访问都在同一串行队列。
+        let thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil
+        ) { _ in
+            DispatchQueue.main.async { service.core.watch() }
+        }
         signal(SIGTERM, SIG_IGN)
         let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         stop.setEventHandler {
@@ -108,6 +114,6 @@ private final class Session: NSObject, FanService {
         }
         stop.resume()
         listener.resume()
-        withExtendedLifetime((timer, stop, listener, service)) { dispatchMain() }
+        withExtendedLifetime((timer, stop, listener, service, thermalObserver)) { dispatchMain() }
     }
 }

@@ -12,14 +12,14 @@ import CryptoKit
 
 enum FanIPC {
     static let app = "io.github.xialijun0110-droid.WindowPeek"
-    static let helper = app + ".FanHelper"
+    static let helper = app + ".FanHelper232"
 
     // 未注册时，系统可能无法定位后台服务。使用包内配置及签名判断能否发起授权；
     // 是否已允许执行仍完全以 SMAppService.status 为准。
     static func bundledHelperIsValid(in bundle: URL) -> Bool {
         let contents = bundle.appendingPathComponent("Contents")
         let plist = contents.appendingPathComponent("Library/LaunchDaemons/\(helper).plist")
-        let path = "Contents/MacOS/FanHelper"
+        let path = "Contents/MacOS/FanHelper232"
         let executable = bundle.appendingPathComponent(path)
         var code: SecStaticCode?
         var requirement: SecRequirement?
