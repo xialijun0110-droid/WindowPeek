@@ -132,6 +132,7 @@ final class Overview: NSPanel, NSTextFieldDelegate {
     private let hint = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
     private let empty = NSTextField(labelWithString: "")
+    private let workspaces = NSButton()
     private let gear = NSButton()
     private var grid: Grid?
     private var all: [WindowEntry] = []
@@ -226,6 +227,13 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         gear.action = #selector(openSettings)
         gear.toolTip = "\(AppBrand.name)设置"
         container.addSubview(gear)
+        workspaces.image = NSImage(systemSymbolName: "rectangle.3.group", accessibilityDescription: "工作区")
+        workspaces.isBordered = false
+        workspaces.imagePosition = .imageOnly
+        workspaces.target = self
+        workspaces.action = #selector(openWorkspaces)
+        workspaces.toolTip = "切换工作区"
+        container.addSubview(workspaces)
     }
 
     func present(reverse: Bool, fromShortcut: Bool) {
@@ -348,8 +356,9 @@ final class Overview: NSPanel, NSTextFieldDelegate {
         search.frame = CGRect(x: 39, y: 7, width: searchWidth - 52, height: 20)
         countLabel.frame = CGRect(x: 22, y: 22, width: 94, height: 19)
         countLabel.stringValue = "\(entries.count) 个窗口"
+        workspaces.frame = CGRect(x: width - 77, y: 18, width: 26, height: 26)
         gear.frame = CGRect(x: width - 43, y: 18, width: 26, height: 26)
-        hint.frame = CGRect(x: searchBox.frame.maxX + 4, y: 22, width: width - searchBox.frame.maxX - 53, height: 19)
+        hint.frame = CGRect(x: searchBox.frame.maxX + 4, y: 22, width: max(0, width - searchBox.frame.maxX - 87), height: 19)
         updateHint()
         scroll.frame = NSRect(origin: CGPoint(x: 0, y: 54), size: layout.viewport)
         canvas.frame = NSRect(origin: .zero, size: layout.canvas)
@@ -465,6 +474,11 @@ final class Overview: NSPanel, NSTextFieldDelegate {
             return
         }
         dismiss(cards[current].entry)
+    }
+
+    @objc private func openWorkspaces() {
+        dismiss()
+        WorkspaceStore.shared.show()
     }
 
     @objc private func openSettings() {

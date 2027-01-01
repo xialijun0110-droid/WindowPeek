@@ -251,7 +251,7 @@ enum WindowFocus {
         return CGRect(dictionaryRepresentation: bounds as CFDictionary)
     }
 
-    private static func attributes(of window: AXUIElement) -> (title: String, frame: CGRect?)? {
+    static func attributes(of window: AXUIElement) -> (title: String, frame: CGRect?)? {
         AXUIElementSetMessagingTimeout(window, messageTimeout)
         let keys = [kAXTitleAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
         var result: CFArray?

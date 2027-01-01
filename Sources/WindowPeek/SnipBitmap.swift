@@ -76,7 +76,7 @@ struct SnipGeometry {
 }
 
 enum SnipTool: Int, CaseIterable {
-    case rectangle, ellipse, line, arrow, pen, highlighter, mosaic, text, eraser
+    case rectangle, ellipse, line, arrow, pen, highlighter, mosaic, text, number, eraser
 
     var label: (String, String) {
         switch self {
@@ -88,6 +88,7 @@ enum SnipTool: Int, CaseIterable {
         case .highlighter: return ("highlighter", "荧光笔")
         case .text: return ("textformat", "文字")
         case .mosaic: return ("checkerboard.rectangle", "马赛克")
+        case .number: return ("1.circle", "序号，单击添加")
         case .eraser: return ("eraser", "橡皮擦，点按或拖动擦除标注")
         }
     }
@@ -100,6 +101,8 @@ struct SnipMark {
     let start: CGPoint
     var end: CGPoint
     var text = ""
+    var redacted = false
+    var texture: CGImage?
     private var stroke: NSBezierPath?
 
     init(_ tool: SnipTool, color: NSColor, at point: CGPoint, width: CGFloat = 3) {
@@ -124,7 +127,7 @@ struct SnipMark {
 
     var isVisible: Bool {
         switch tool {
-        case .text: return !text.isEmpty
+        case .text, .number: return !text.isEmpty
         case .pen, .highlighter: return (stroke?.elementCount ?? 0) > 1
         case .line: return start != end
         case .arrow: return hypot(end.x - start.x, end.y - start.y) >= 3
@@ -162,8 +165,11 @@ struct SnipMark {
         return path
     }
 
+    var numberRadius: CGFloat { max(10, 7 + width*1.7) }
+
     func contains(_ point: CGPoint) -> Bool {
         switch tool {
+        case .number: return hypot(start.x-point.x,start.y-point.y) <= numberRadius + 2
         case .text:
             let size = (text as NSString).size(withAttributes: [.font: Self.font(for: width)])
             return CGRect(origin: start, size: size).contains(point)
@@ -180,7 +186,7 @@ struct SnipMark {
 
 struct SnipHistory {
     private typealias Removal = (index: Int, mark: SnipMark)
-    private enum Edit { case add(SnipMark), erase([Removal]) }
+    private enum Edit { case add(SnipMark), redact([SnipMark]), erase([Removal]) }
     private var undoStack = [Edit]()
     private var redoStack = [Edit]()
     private var removals = [Removal]()
@@ -192,6 +198,13 @@ struct SnipHistory {
         guard mark.isVisible else { return }
         marks.append(mark)
         undoStack.append(.add(mark))
+        redoStack.removeAll()
+    }
+
+    mutating func applyMasks(_ batch: [SnipMark]) {
+        guard !batch.isEmpty else { return }
+        marks.append(contentsOf: batch)
+        undoStack.append(.redact(batch))
         redoStack.removeAll()
     }
 
@@ -212,6 +225,7 @@ struct SnipHistory {
         guard let edit = undoStack.popLast() else { return }
         switch edit {
         case .add: marks.removeLast()
+        case .redact(let batch): marks.removeLast(batch.count)
         case .erase(let batch):
             for (index, mark) in batch.reversed() { marks.insert(mark, at: index) }
         }
@@ -222,6 +236,7 @@ struct SnipHistory {
         guard let edit = redoStack.popLast() else { return }
         switch edit {
         case .add(let mark): marks.append(mark)
+        case .redact(let batch): marks.append(contentsOf: batch)
         case .erase(let batch):
             for removal in batch { marks.remove(at: removal.index) }
         }
@@ -301,9 +316,25 @@ struct SnipBitmap {
             (mark.text as NSString).draw(at: mark.start, withAttributes: [
                 .font: SnipMark.font(for: mark.width), .foregroundColor: mark.color
             ])
+        case .number:
+            let radius = mark.numberRadius
+            let circle = NSBezierPath(ovalIn:CGRect(x:mark.start.x-radius,y:mark.start.y-radius,width:2*radius,height:2*radius))
+            mark.color.setFill()
+            circle.fill()
+            let bright = (mark.color.usingColorSpace(.sRGB).map { $0.redComponent*0.21+$0.greenComponent*0.72+$0.blueComponent*0.07 } ?? 0) > 0.65
+            let ink: NSColor = bright ? .black : .white
+            let font = NSFont.monospacedDigitSystemFont(ofSize:min(radius*1.25,radius*2.5/CGFloat(max(1,mark.text.count))),weight:.bold)
+            let label = NSAttributedString(string:mark.text,attributes:[.font:font,.foregroundColor:ink])
+            label.draw(at:CGPoint(x:mark.start.x-label.size().width/2,y:mark.start.y-label.size().height/2))
         case .eraser: break
         case .mosaic:
             let rect = SnipGeometry.rect(from: mark.start, to: mark.end)
+            if mark.redacted {
+                mark.color.setFill()
+                rect.fill()
+                if let texture = mark.texture { NSGraphicsContext.current?.cgContext.draw(texture, in: rect) }
+                return
+            }
             // 只对用户选中的区域降采样，不从选区外引入颜色。失败时用实色遮挡。
             guard let px = geometry.pixelRect(rect), let source = image.cropping(to: px),
                   let small = bitmap(max(1, Int(rect.width / 12)), max(1, Int(rect.height / 12))),

@@ -268,6 +268,7 @@ final class PinPanel: NSPanel {
         }
         add("复制图片", #selector(copyImage), "c", icon: "doc.on.doc")
         if text != nil { add("复制原文", #selector(copyText)) }
+        if TransferStation.shared.enabled { add("加入文件中转站", #selector(transferImage), "", icon: "tray.full") }
         add("另存为 PNG…", #selector(save), "s", icon: "square.and.arrow.down")
         menu.addItem(.separator())
         add("显示悬浮工具条", #selector(toggleTools), checked: surface.showsToolbar)
@@ -390,6 +391,11 @@ final class PinPanel: NSPanel {
         let board = NSPasteboard.general
         board.clearContents()
         if !board.setString(text, forType: .string) { onNotice?("无法复制文字") }
+    }
+
+    @objc private func transferImage() {
+        guard let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { onNotice?("无法读取贴图"); return }
+        TransferStation.shared.add(image: bitmap)
     }
 
     @objc private func save() {

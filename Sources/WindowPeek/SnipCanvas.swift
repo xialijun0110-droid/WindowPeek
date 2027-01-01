@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import SwiftUI
 
 final class SnipCanvas: NSView, NSTextFieldDelegate {
     private weak var owner: SnipController?
@@ -20,7 +21,8 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     private lazy var toolbar = SnipToolbar(availableWidth: bounds.width) { [weak self] in self?.perform($0) }
     private lazy var actions = SnipSelectionActions { [weak self] in self?.enter($0) }
     private var ocr: SnipOCRView?
-    var isRecognizing: Bool { ocr != nil }
+    private var review: NSHostingView<SnipReviewView>?
+    var isRecognizing: Bool { ocr != nil || review != nil }
     private var ink = NSColor.systemRed
     private var highlighterColor = NSColor.systemYellow
     private var color: NSColor { tool == .highlighter ? highlighterColor : ink }
@@ -71,6 +73,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     override func mouseEntered(with event: NSEvent) { hover(at: event.locationInWindow) }
     override func mouseMoved(with event: NSEvent) { hover(at: event.locationInWindow) }
     override func cursorUpdate(with event: NSEvent) {
+        if review != nil { NSCursor.arrow.set(); return }
         if let ocr { ocr.cursorUpdate(with: event); return }
         if selection != nil, !toolbar.isHidden,
            toolbar.frame.contains(event.locationInWindow) || actions.frame.contains(event.locationInWindow) { NSCursor.arrow.set() }
@@ -88,7 +91,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard ocr == nil, owner?.focus(self) == true else { return }
+        guard !isRecognizing, owner?.focus(self) == true else { return }
         if selection != nil, toolbar.dismissPicker() { return }
         commitText()
         let point = geometry.clamped(event.locationInWindow)
@@ -102,6 +105,10 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
                     needsDisplay = true
                 } else {
                     pending = SnipMark(tool, color: color, at: point, width: lineWidth)
+                    if tool == .number {
+                        let highest = marks.filter { $0.tool == .number }.compactMap { Int($0.text) }.max() ?? 0
+                        pending?.text = String(highest + 1)
+                    }
                     drag = .draw
                 }
             } else if marks.isEmpty {
@@ -161,7 +168,10 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     private func showToolbar() {
         needsDisplay = true
         guard let rect = selection, ocr == nil else { return }
-        if toolbar.superview == nil { addSubview(toolbar) }
+        if toolbar.superview == nil {
+            addSubview(toolbar)
+            ReviewEngine.prepare()
+        }
         if actions.superview == nil { addSubview(actions) }
         toolbar.update(tool: tool, color: color, width: lineWidth, canUndo: history.canUndo, canRedo: history.canRedo)
         toolbar.frame = geometry.toolbarFrame(for: rect, natural: toolbar.naturalSize)
@@ -174,10 +184,62 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     private func enter(_ action: SnipSelectionActions.Action) {
+        if review != nil { if action == .redact { endReview() }; return }
         guard let selection, drag == nil, ocr == nil else { return }
         toolbar.dismissPicker()
         commitText()
         switch action {
+        case .redact, .table:
+            guard let source = try? SnipOCR.source(bitmap: bitmap, selection: selection, marks: marks) else {
+                NSSound.beep(); return
+            }
+            let anchor = CGRect(x:selection.minX,y:bounds.height-selection.maxY,width:selection.width,height:selection.height)
+            let layout = ReviewLayout(size:bounds.size,anchor:anchor,redacting:action == .redact)
+            toolbar.isHidden = action != .redact
+            actions.isHidden = action != .redact
+            let model = ReviewModel(source, mode: action == .redact ? .redact : .table)
+            var overlay = SnipReviewView(model: model, back: { [weak self] in self?.endReview() },
+                                         apply: { [weak self] masks, white in
+                guard let self else { return }
+                let batch = masks.map { mask -> SnipMark in
+                    let rect = ReviewEngine.flipped(mask.rect)
+                        .applying(.init(scaleX: selection.width, y: selection.height))
+                        .offsetBy(dx: selection.minX, dy: selection.minY)
+                    var mark = SnipMark(.mosaic, color: white ? .white : mask.ink,
+                                        at: rect.origin)
+                    mark.end = CGPoint(x: rect.maxX, y: rect.maxY)
+                    mark.redacted = true
+                    mark.texture = mask.pixels
+                    return mark
+                }
+                self.history.applyMasks(batch)
+                self.endReview()
+            })
+            overlay.anchor = anchor
+            if marks.isEmpty { overlay.reselect = { [weak self] in self?.resetSelection() } }
+            overlay.recognize = { [weak self] in self?.endReview(); self?.enter(.recognize) }
+            let view = NSHostingView(rootView: overlay)
+            view.sizingOptions = []
+            view.frame = bounds
+            review = view
+            addSubview(view,positioned:.below,relativeTo:toolbar)
+            if action == .redact {
+                // 保留原位工具栏；遮挡尚未写入位图时禁用导出，避免复制到未打码的原图。
+                toolbar.update(tool:.mosaic,color:color,width:lineWidth,canUndo:false,canRedo:false)
+                toolbar.reviewing(true)
+                actions.reviewing(true)
+                func place(_ bar:NSView, _ natural:CGSize, above:Bool) {
+                    let width = min(natural.width,layout.panel.minX-30)
+                    let height = natural.height * width/natural.width
+                    let x = min(layout.panel.minX-width-12,max(10,layout.preview.maxX-width))
+                    let y = above ? bounds.height-layout.preview.minY+10 : bounds.height-layout.preview.maxY-height-10
+                    bar.frame = CGRect(x:x,y:y,width:width,height:height)
+                    bar.setBoundsSize(natural)
+                }
+                place(toolbar,toolbar.naturalSize,above:false)
+                place(actions,SnipSelectionActions.naturalSize,above:true)
+            }
+            needsDisplay = true
         case .recognize:
             toolbar.isHidden = true
             actions.isHidden = true
@@ -197,7 +259,28 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
         }
     }
 
+    private func resetSelection() {
+        guard marks.isEmpty else { return }
+        stopRecognition()
+        selection = nil; tool = nil; hoverRect = nil
+        actions.isHidden = true; toolbar.isHidden = true
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
+    private func endReview() {
+        stopRecognition()
+        window?.makeFirstResponder(self)
+        showToolbar()
+        needsDisplay = true
+    }
+
     func stopRecognition() {
+        if review != nil {
+            toolbar.reviewing(false); actions.reviewing(false)
+        }
+        review?.removeFromSuperview()
+        review = nil
         ocr?.cancel()
         ocr?.removeFromSuperview()
         ocr = nil
@@ -261,6 +344,23 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     func handleKey(_ event: NSEvent) -> Bool {
+        if review != nil {
+            if let field = window?.firstResponder as? NSTextView {
+                if field.hasMarkedText() { return false }
+                if event.modifierFlags.contains(.command) {
+                    switch Int(event.keyCode) {
+                    case kVK_ANSI_C: field.copy(nil)
+                    case kVK_ANSI_X: field.cut(nil)
+                    case kVK_ANSI_V: field.paste(nil)
+                    case kVK_ANSI_A: field.selectAll(nil)
+                    default: return false
+                    }
+                    return true
+                }
+            }
+            if event.keyCode == kVK_Escape { endReview(); return true }
+            return false
+        }
         if let ocr { return ocr.handleKey(event) }
         let key = Int(event.keyCode)
         if editor != nil {
@@ -303,7 +403,7 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     func pinSelection() {
-        guard drag == nil, selection != nil, ocr == nil else { return }
+        guard drag == nil, selection != nil, !isRecognizing else { return }
         commitText()
         finish(.pin)
     }
@@ -317,6 +417,11 @@ final class SnipCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if review != nil {
+            NSColor.black.withAlphaComponent(0.43).setFill()
+            bounds.fill()
+            return
+        }
         let region = selection ?? hoverRect
         let mask = NSBezierPath(rect: bounds)
         if let region { mask.appendRect(region) }

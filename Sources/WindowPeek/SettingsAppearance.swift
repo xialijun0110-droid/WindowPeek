@@ -2,6 +2,24 @@ import AppKit
 import SwiftUI
 
 extension Color {
+    // 仅供新增面板使用。深浅色来自同一套原型，中性色保留分组层次。
+    static func panel(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let value = appearance.bestMatch(from: [.aqua,.darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(value >> 16 & 255) / 255, green: CGFloat(value >> 8 & 255) / 255,
+                           blue: CGFloat(value & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let toolSurface = panel(0xF5F5F7, 0x282829)
+    static let toolCard = panel(0xFFFFFF, 0x313133)
+    static let toolGroup = panel(0xF2F2F4, 0x353537)
+    static let toolField = panel(0xE4E4E7, 0x404043)
+    static let toolSelection = panel(0xDBEAFA, 0x29476B)
+    static let toolLink = panel(0x005DBF, 0x82C3FF)
+    static let toolActive = panel(0x006CE5, 0x006DE3)
+    static let toolStatus = panel(0x006E56, 0x50DCBA)
+
     init(settingsRGB value: UInt32) {
         self.init(.sRGB, red: Double(value >> 16 & 255) / 255,
                   green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)
@@ -145,6 +163,8 @@ struct SettingsSegments<Value: Hashable>: View {
     let width: CGFloat
     var height: CGFloat = 24
     var showsSelection = true
+    var neutral = false
+    var symbol: ((Value) -> String?)? = nil
     let title: (Value) -> String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
@@ -152,9 +172,13 @@ struct SettingsSegments<Value: Hashable>: View {
     private var index: Int { items.firstIndex(of: selection) ?? 0 }
 
     private func segment(_ item: Value) -> some View {
-        Text(title(item)).font(.body.weight(.medium)).monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.85)
-            .frame(width: width, height: height).contentShape(Rectangle())
+        HStack(spacing: 6) {
+            if let icon = symbol?(item) {
+                Image(systemName: icon).foregroundStyle(item == selection ? Color.toolLink : .secondary)
+            }
+            Text(title(item)).font(.body.weight(.medium)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.85)
+        }.frame(width: width, height: height).contentShape(Rectangle())
     }
 
     var body: some View {
@@ -168,8 +192,8 @@ struct SettingsSegments<Value: Hashable>: View {
             HStack(spacing: 0) {
                 ForEach(items, id: \.self) { segment($0) }
             }
-            .foregroundStyle(Color(nsColor: .alternateSelectedControlTextColor))
-            .background(enabled ? Color.accentColor : Color.gray.opacity(0.5))
+            .foregroundStyle(neutral ? Color.primary : Color(nsColor: .alternateSelectedControlTextColor))
+            .background(neutral ? Color.panel(0xFFFFFF, 0x606063) : (enabled ? Color.accentColor : Color.gray.opacity(0.5)))
             .mask(alignment: .leading) {
                 RoundedRectangle(cornerRadius: height / 4, style: .continuous)
                     .frame(width: width, height: height)
@@ -180,7 +204,10 @@ struct SettingsSegments<Value: Hashable>: View {
             .allowsHitTesting(false)
         }
         .padding(2)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: height / 4 + 2, style: .continuous))
+        .background {
+            let capsule = RoundedRectangle(cornerRadius: height / 4 + 2, style: .continuous)
+            if neutral { capsule.fill(Color.toolField) } else { capsule.fill(.quaternary) }
+        }
         .onMoveCommand { direction in
             guard enabled, direction == .left || direction == .right else { return }
             let next = index + (direction == .left ? -1 : 1)

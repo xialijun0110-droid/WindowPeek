@@ -140,7 +140,7 @@ final class SnipController {
         save?.cancel(nil)
     }
 
-    enum Output { case copy, pin, save }
+    enum Output { case copy, pin, save, transfer }
 
     func startLong(selection: CGRect, from canvas: SnipCanvas) {
         guard focused === canvas, let window = canvas.window, let screen = window.screen,
@@ -173,7 +173,9 @@ final class SnipController {
         }
         cancel()
         let image = NSImage(cgImage: bitmap, size: rect.size)
-        if action == .pin {
+        if action == .transfer {
+            TransferStation.shared.add(image: bitmap)
+        } else if action == .pin {
             onPin(image, rect)
         } else {
             let board = NSPasteboard.general

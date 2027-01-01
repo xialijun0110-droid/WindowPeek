@@ -11,7 +11,11 @@ import CryptoKit
 }
 
 enum FanIPC {
+    #if FRIDAY_TRIAL
+    static let app = "io.github.xialijun0110-droid.WindowPeek.Trial240"
+    #else
     static let app = "io.github.xialijun0110-droid.WindowPeek"
+    #endif
     static let helper = app + ".FanHelper232"
 
     // 未注册时，系统可能无法定位后台服务。使用包内配置及签名判断能否发起授权；

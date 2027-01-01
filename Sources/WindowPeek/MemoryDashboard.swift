@@ -8,6 +8,8 @@ typealias PanelState<Value> = SwiftUI.State<Value>
 struct MemoryDashboard: View {
     @ObservedObject var monitor: MemoryMonitor
     @ObservedObject private var options: MemoryOptions
+    @PanelState private var ports = false
+    @StateObject private var portModel = PortModel()
     @PanelState private var query = MemoryQuery()
     @PanelState private var selection = Set<String>()
     @PanelState private var detailID: String?
@@ -24,6 +26,7 @@ struct MemoryDashboard: View {
 
     private var panelBackground: Color {
         // 浅色面板使用不透明底色，避免背后的深色窗口降低进程文字的对比度。
+        if ports { return .toolSurface }
         if scheme == .light { return Color(settingsRGB: 0xF5F5F7) }
         return solid ? Color(nsColor: .windowBackgroundColor) : .clear
     }
@@ -33,8 +36,19 @@ struct MemoryDashboard: View {
             let narrow = geo.size.width < 382
             let compact = geo.size.height < 510 || narrow
             VStack(spacing: 0) {
-                header
-                if let snapshot = monitor.snapshot {
+                if !ports || portModel.selected == nil {
+                    header
+                    if detailID == nil {
+                        SettingsSegments(label: "监控内容", items: [false, true], selection: $ports,
+                                         width: max(70, (geo.size.width - 32) / 2), height: 28, neutral: true,
+                                         symbol: { $0 ? "network" : "chart.bar.fill" }) {
+                            $0 ? "端口管理" : "系统资源"
+                        }.padding(.bottom, 9)
+                    }
+                }
+                if ports {
+                    PortDashboard(monitor: monitor, model: portModel)
+                } else if let snapshot = monitor.snapshot {
                     let rows = filtered(snapshot, query: query)
                     MemoryPages(showDetail: detailID != nil) {
                         overview(snapshot, rows: rows, compact: compact, narrow: narrow)
@@ -84,6 +98,8 @@ struct MemoryDashboard: View {
         .onChange(of: query.text) { _, _ in selection.removeAll() }
         .onExitCommand {
             if monitor.prompt != nil { monitor.respondToQuit(false) }
+            else if ports && portModel.confirming { portModel.confirming = false }
+            else if ports && portModel.selected != nil { portModel.selected = nil }
             else if detailID != nil { detailID = nil }
             else if !query.text.isEmpty { query.text = "" }
             else { monitor.close() }
@@ -104,7 +120,9 @@ struct MemoryDashboard: View {
             Text(detailID == nil ? "系统监控" : "进程详情")
                 .font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
-            Button { monitor.refresh() } label: {
+            Button {
+                if ports { Task { await portModel.refresh() } } else { monitor.refresh() }
+            } label: {
                 Image(systemName: "arrow.clockwise").frame(width: 28, height: 28)
             }.keyboardShortcut("r").help("刷新 ⌘R").accessibilityLabel("刷新")
             Button { monitor.openSettings() } label: {
@@ -450,7 +468,7 @@ struct MemoryDashboard: View {
     }
 }
 
-private struct MemoryAppIcon: View {
+struct MemoryAppIcon: View {
     let group: MemoryGroup
     let size: CGFloat
     @PanelState private var loaded: (key: String, image: NSImage)?

@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 
 enum HotKeyAction: Int, CaseIterable {
-    case overview, snip, pin, history, memory
+    case overview, snip, pin, history, memory, transfer, spaces
 
     func combinations(for shortcut: Shortcut) -> [Shortcut] {
         if self == .overview, !shortcut.modifiers.contains(.shift),
@@ -17,11 +17,22 @@ struct Shortcut: Equatable, Codable {
     let keyCode: UInt16
     let modifiers: NSEvent.ModifierFlags
 
+    static let defaultTransfer = Shortcut(keyCode: UInt16(kVK_ANSI_T), modifiers: [.control, .option])!
+    static let defaultSpaces = Shortcut(keyCode: UInt16(kVK_ANSI_W), modifiers: [.control, .option])!
+    #if FRIDAY_TRIAL
+    static let optionTab = Shortcut(keyCode: UInt16(kVK_ANSI_1), modifiers: [.control, .option])!
+    static let defaultSnip = Shortcut(keyCode: UInt16(kVK_ANSI_2), modifiers: [.control, .option])!
+    static let defaultPin = Shortcut(keyCode: UInt16(kVK_ANSI_3), modifiers: [.control, .option])!
+    static let defaultMemory = Shortcut(keyCode: UInt16(kVK_ANSI_4), modifiers: [.control, .option])!
+    static let defaultHistory = Shortcut(keyCode: UInt16(kVK_ANSI_5), modifiers: [.control, .option])!
+    #else
     static let optionTab = Shortcut(keyCode: UInt16(kVK_Tab), modifiers: .option)!
     static let defaultSnip = Shortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.option, .shift])!
     static let defaultMemory = Shortcut(keyCode: UInt16(kVK_ANSI_M), modifiers: [.option, .shift])!
     static let defaultHistory = Shortcut(keyCode: UInt16(kVK_ANSI_V), modifiers: [.command, .shift])!
     static let defaultPin = Shortcut(keyCode: UInt16(kVK_ANSI_V), modifiers: [.option, .shift])!
+
+    #endif
 
     init?(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
         // 忽略 Caps Lock、方向键自带的 Fn / 数字键盘标记及左右修饰键差异。

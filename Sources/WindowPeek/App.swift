@@ -3,6 +3,11 @@ import Sparkle
 
 // 应用显示名取自应用包，偏好、钥匙串和后台服务继续使用原来的标识。
 enum AppBrand {
+    #if FRIDAY_TRIAL
+    static let trial = true
+    #else
+    static let trial = false
+    #endif
     static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "星期五"
 }
 
@@ -16,6 +21,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let browse = NSMenuItem()
     private let capture = NSMenuItem()
     private let pin = NSMenuItem()
+    private let transferItem = NSMenuItem()
+    private let spacesItem = NSMenuItem()
     private let memoryItem = NSMenuItem()
     private let memory = MemoryMonitor.shared
     private let historyItem = NSMenuItem()
@@ -49,6 +56,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     static func main() {
         let app = NSApplication.shared
+        if AppBrand.trial { UserDefaults.standard.register(defaults: ["thermalEnabled": false, "memoryStatus": false]) }
         let delegate = WindowPeek()
         app.setActivationPolicy(.accessory)
         app.delegate = delegate
@@ -65,12 +73,15 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.snips.cancel()
             self?.pins.hide()
             self?.shelf?.dismiss()
+            TransferStation.shared.suspended = true
+            WorkspaceStore.shared.dismiss()
             self?.history.suspend(true)
             self?.memory.suspend(true)
             self?.thermal.suspend(true)
             self?.toast?.orderOut(nil)
         }
         previews.onResume = { [weak self] in
+            TransferStation.shared.suspended = false
             self?.history.suspend(false)
             self?.memory.suspend(false)
             self?.thermal.suspend(false)
@@ -78,6 +89,10 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         previews.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.statusIcon()
+        if AppBrand.trial {
+            statusItem.length = NSStatusItem.variableLength
+            statusItem.button?.title = "试"
+        }
         let menu = NSMenu()
         let heading = NSMenuItem.sectionHeader(title: AppBrand.name)
         let icon = NSApp.applicationIconImage.copy() as? NSImage
@@ -92,6 +107,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             menu.addItem(item)
         }
         add(browse, #selector(showFromMenu), "macwindow.on.rectangle")
+        add(spacesItem, #selector(showSpaces), "rectangle.3.group")
+        add(transferItem, #selector(showTransfer), "tray.full")
         add(capture, #selector(takeScreenshot), "viewfinder")
         add(pin, #selector(pastePin), "doc.on.clipboard")
         add(historyItem, #selector(showHistory), "clock.arrow.circlepath")
@@ -113,6 +130,9 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self?.notice("连接中断，正在切换 GitHub 下载地址（\(attempt)/\(UpdateRoute.retryDelays.count)）", screen: screen)
             }
         }
+        #if FRIDAY_TRIAL
+        settings.updateUnavailable = true
+        #else
         do {
             try updater.start()
         } catch {
@@ -121,6 +141,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             checkUpdates.toolTip = error.localizedDescription
         }
         menu.addItem(checkUpdates)
+        #endif
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
@@ -147,14 +168,34 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.toast?.orderOut(nil)
             return true
         }
+        TransferStation.shared.start()
+        TransferStation.shared.settings = { [weak self] in self?.settings.showTransfer() }
+        TransferStation.shared.changed = { [weak self] in
+            if !TransferStation.shared.enabled { self?.hotKey.unregister(.transfer) }
+            self?.registerMissingShortcuts()
+        }
+        let spaces = WorkspaceStore.shared
+        spaces.settings = { [weak self] in self?.settings.showSpaces() }
+        spaces.windows = { [weak self] in self?.show() }
+        spaces.notice = { [weak self] in self?.notify($0) }
+        spaces.exclusions = { [weak self] in Set(self?.preferences.excluded ?? []) }
+        spaces.reserved = { [weak self] shortcut in
+            guard let self else { return true }
+            return HotKeyAction.allCases.contains { $0.combinations(for: self.preferences.shortcut(for: $0)).contains(shortcut) }
+        }
+        spaces.canSwitch = { [weak self] in
+            guard let self else { return false }
+            return !self.snips.isActive && !self.settings.isRecording && NSApp.modalWindow == nil && !TransferStation.shared.suspended
+        }
         memory.start(anchor: statusItem.button)
         thermal.start()
         history.start()
         registerMissingShortcuts()
+        spaces.registerShortcuts()
         if let action = HotKeyAction.allCases.first(where: { shouldRegister($0) && !hotKey.isRegistered($0) }) {
             settings.show(shortcutError: "\(title(action))快捷键已被占用，请重新录入。", action: action)
-        } else if !UserDefaults.standard.bool(forKey: "welcomed") {
-            settings.show()
+        } else if AppBrand.trial || !UserDefaults.standard.bool(forKey: "welcomed") {
+            if AppBrand.trial { settings.showTransfer() } else { settings.show() }
             UserDefaults.standard.set(true, forKey: "welcomed")
         }
     }
@@ -164,6 +205,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func checkForUpdates() {
+        guard !AppBrand.trial else { return }
         if updateDriver.isWaitingForManualRetry {
             updateDriver.cancelRetry()
             return
@@ -216,21 +258,23 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .pin: return "从剪贴板贴图"
         case .history: return "剪贴板历史"
         case .memory: return "系统监控"
+        case .transfer: return "文件中转站"
+        case .spaces: return "一键工作区"
         }
     }
 
     private func shouldRegister(_ action: HotKeyAction) -> Bool {
-        action != .history || history.enabled
+        (action != .history || history.enabled) && (action != .transfer || TransferStation.shared.enabled)
     }
 
     private func registerMissingShortcuts() {
         for action in HotKeyAction.allCases where shouldRegister(action) && !hotKey.isRegistered(action) {
             _ = hotKey.register(preferences.shortcut(for: action), for: action)
         }
-        for (action, item) in [(HotKeyAction.overview, browse), (.snip, capture), (.pin, pin), (.history, historyItem), (.memory, memoryItem)] {
+        for (action, item) in [(HotKeyAction.overview, browse), (.snip, capture), (.pin, pin), (.history, historyItem), (.memory, memoryItem), (.transfer, transferItem), (.spaces, spacesItem)] {
             if !shouldRegister(action) {
                 item.keyEquivalent = ""
-                item.title = "设置剪贴板历史…"
+                item.title = action == .transfer ? "设置文件中转站…" : "设置剪贴板历史…"
                 continue
             }
             let shortcut = preferences.shortcut(for: action)
@@ -250,6 +294,10 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func changeShortcut(_ action: HotKeyAction, _ value: Shortcut) -> String? {
         // 历史未开启时不占用全局粘贴键。仍检查应用内部已配置的快捷键冲突。
         let reserved = HotKeyAction.allCases.filter { $0 != action && (shouldRegister($0) || action == .history) }
+        if WorkspaceStore.shared.list.contains(where: { item in
+            guard let shortcut = item.shortcut else { return false }
+            return action.combinations(for: value).contains(shortcut)
+        }) { return "快捷键与工作区冲突，请换一组。" }
         if reserved.contains(where: { other in
             let keys = other.combinations(for: preferences.shortcut(for: other))
             return action.combinations(for: value).contains { keys.contains($0) }
@@ -279,6 +327,15 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         alert.addButton(withTitle: "全部关闭")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertSecondButtonReturn { pins.closeAll() }
+    }
+
+    @objc private func showSpaces() {
+        panel?.dismiss(); shelf?.dismiss(); memory.close()
+        WorkspaceStore.shared.show()
+    }
+    @objc private func showTransfer() {
+        panel?.dismiss(); shelf?.dismiss(); memory.close()
+        TransferStation.shared.show()
     }
 
     @objc private func showMemory() {
@@ -360,6 +417,10 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func showFromMenu() { show() }
 
     private func pressed(_ action: HotKeyAction, reverse: Bool) {
+        if WorkspaceStore.shared.recording {
+            WorkspaceStore.shared.message = "此组合键已被占用，请换一组。"
+            return
+        }
         if settings.isRecording {
             let shortcut = preferences.shortcut(for: action)
             let flags = reverse ? shortcut.modifiers.union(.shift) : shortcut.modifiers
@@ -372,6 +433,10 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             pastePin()
         } else if snips.isActive {
             return
+        } else if action == .transfer {
+            showTransfer()
+        } else if action == .spaces {
+            showSpaces()
         } else if action == .memory {
             memory.toggle()
         } else if action == .history {

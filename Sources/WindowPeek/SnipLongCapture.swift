@@ -154,8 +154,13 @@ final class SnipLongCapture {
                 self.result = image
                 self.size = CGSize(width: image.width, height: image.height)
                 self.update(.processing, preview)
+                self.ui.onEdit = { [weak self] edited in self?.result = edited }
                 self.ui.showResult(image)
             }
+        case .transfer:
+            guard let result else { return }
+            onEnd(nil)
+            TransferStation.shared.add(image: result)
         case .save:
             guard let result else { return }
             ui.hideResultForSave()

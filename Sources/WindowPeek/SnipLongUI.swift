@@ -4,7 +4,7 @@ import SwiftUI
 /// 滚动期间保持原应用的键盘焦点。只有完成后的预览接收键盘事件。
 @MainActor
 final class SnipLongUI {
-    enum Action { case cancel, pause, resume, realign, finish, continueScrolling, save, copy }
+    enum Action { case cancel, pause, resume, realign, finish, continueScrolling, save, copy, transfer }
     enum State: Equatable {
         case starting, capturing, paused, unmatched, limit, processing
 
@@ -28,6 +28,7 @@ final class SnipLongUI {
     private var mask: LongPanel?
     private var controls: LongPanel?
     private var result: LongPanel?
+    var onEdit: ((CGImage) -> Void)?
     private var state = State.starting
     private var atLimit = false
     private var preview: CGImage?
@@ -84,12 +85,18 @@ final class SnipLongUI {
         mask?.orderOut(nil)
         if result == nil {
             let area = screen.visibleFrame.insetBy(dx: 12, dy: 12)
-            let size = CGSize(width: min(area.width, 930), height: min(area.height, 594))
+            let size = CGSize(width: min(area.width, 1030), height: min(area.height, 670))
             let origin = CGPoint(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded())
             let panel = LongPanel(frame: CGRect(origin: origin, size: size), key: true)
-            panel.onCancel = { [weak self] in self?.action(.cancel) }
+            let editor = LongEditor(image)
+            editor.onChange = onEdit
+            panel.onCancel = { [weak self, weak editor] in
+                if let editor, editor.review != nil { editor.review = nil }
+                else if let editor, editor.tool != nil { editor.tool = nil }
+                else { self?.action(.cancel) }
+            }
             panel.contentView = LongHost(rootView: SnipLongPreview(
-                image: image, thumbnail: preview, pointsWide: rect.width, size: size,
+                editor: editor, thumbnail: preview, pointsWide: rect.width, size: size,
                 atLimit: atLimit, action: action
             ))
             result = panel

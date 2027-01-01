@@ -29,7 +29,7 @@ private final class ShelfSelection: ObservableObject {
     }
 }
 
-private enum ShelfAction { case paste, copy, pin, favorite, remove }
+private enum ShelfAction { case paste, copy, pin, favorite, remove, transfer }
 
 final class ClipShelf: NSPanel {
     var onDismiss: (() -> Void)?
@@ -164,6 +164,16 @@ final class ClipShelf: NSPanel {
         switch action {
         case .favorite: history.favorite(entry.id)
         case .remove: history.remove(entry.id)
+        case .transfer:
+            switch entry.content {
+            case .files(let files): dismiss(); TransferStation.shared.add(files)
+            case .image(let data):
+                guard let bitmap = PinBoard.readImage(data)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                    onNotice?("无法读取图片"); return
+                }
+                dismiss(); TransferStation.shared.add(image: bitmap)
+            case .text: break
+            }
         case .pin:
             let image: NSImage?
             var text: String?
@@ -470,6 +480,9 @@ private struct ClipCard: View {
         .contextMenu {
             Button("粘贴") { action(.paste) }
             Button("复制") { action(.copy) }
+            if entry.content.category != .text && TransferStation.shared.enabled {
+                Button("加入文件中转站") { action(.transfer) }
+            }
             if entry.content.category != .files { Button("贴到屏幕") { action(.pin) } }
             Button(entry.favorite ? "取消收藏" : "收藏") { action(.favorite) }
             Divider()

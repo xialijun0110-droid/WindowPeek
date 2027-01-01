@@ -18,6 +18,8 @@ final class Preferences: ObservableObject {
     @Published private var pinShortcut: Shortcut { didSet { save(pinShortcut, key: "pinShortcut") } }
     @Published private var memoryShortcut: Shortcut { didSet { save(memoryShortcut, key: "memoryShortcut") } }
     @Published private var historyShortcut: Shortcut { didSet { save(historyShortcut, key: "historyShortcut") } }
+    @Published private var transferShortcut: Shortcut { didSet { save(transferShortcut, key: "transferShortcut") } }
+    @Published private var spacesShortcut: Shortcut { didSet { save(spacesShortcut, key: "spacesShortcut") } }
     @Published var askToQuitLastWindow: Bool {
         didSet { defaults.set(askToQuitLastWindow, forKey: "askToQuitLastWindow") }
     }
@@ -40,6 +42,8 @@ final class Preferences: ObservableObject {
             defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
         }
         // WindowPeek 已经在用的快捷键继续读写原键，不因新模块的默认组合而覆盖。
+        transferShortcut = stored("transferShortcut") ?? .defaultTransfer
+        spacesShortcut = stored("spacesShortcut") ?? .defaultSpaces
         shortcut = stored("shortcut") ?? .optionTab
         snipShortcut = stored("snipShortcut") ?? .defaultSnip
         memoryShortcut = stored("memoryShortcut") ?? .defaultMemory
@@ -73,6 +77,8 @@ final class Preferences: ObservableObject {
         case .pin: pinShortcut
         case .history: historyShortcut
         case .memory: memoryShortcut
+        case .transfer: transferShortcut
+        case .spaces: spacesShortcut
         }
     }
 
@@ -83,6 +89,8 @@ final class Preferences: ObservableObject {
         case .pin: pinShortcut = value
         case .history: historyShortcut = value
         case .memory: memoryShortcut = value
+        case .transfer: transferShortcut = value
+        case .spaces: spacesShortcut = value
         }
     }
 }
@@ -91,8 +99,10 @@ private enum SettingsPage: String, CaseIterable {
     case general = "通用"
     case shortcuts = "快捷键"
     case windows = "窗口管理"
+    case spaces = "工作区"
     case snipping = "截图贴图"
     case history = "剪贴板"
+    case transfer = "文件中转站"
     case thermal = "风扇与温度"
     case memory = "系统监控"
     case excluded = "排除应用"
@@ -107,6 +117,8 @@ private enum SettingsPage: String, CaseIterable {
         case .windows: "rectangle.on.rectangle"
         case .snipping: "viewfinder"
         case .history: "doc.on.clipboard"
+        case .transfer: "tray.full"
+        case .spaces: "rectangle.3.group"
         case .thermal: "fanblades.fill"
         case .memory: "waveform.path.ecg"
         case .excluded: "eye.slash"
@@ -167,6 +179,8 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
+    func showTransfer() { select(.transfer); show() }
+    func showSpaces() { select(.spaces); show() }
     func showHistory() { select(.history); show() }
     func showMemory() { select(.memory); show() }
     func showThermal() { select(.thermal); show() }
@@ -208,8 +222,9 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
-    func windowDidResignKey(_ notification: Notification) { stopRecording() }
+    func windowDidResignKey(_ notification: Notification) { stopRecording(); WorkspaceStore.shared.stopRecording() }
     func windowWillClose(_ notification: Notification) {
+        WorkspaceStore.shared.stopRecording()
         stopRecording()
         window = nil
         message = nil
@@ -219,6 +234,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
 
     fileprivate func select(_ page: SettingsPage) {
         guard selection.page != page else { return }
+        if selection.page == .spaces { WorkspaceStore.shared.stopRecording() }
         stopRecording()
         if message != nil { message = nil }
         if shortcutIssue != nil { shortcutIssue = nil }
@@ -236,6 +252,8 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         case .pin: pin()
         case .history: openHistory()
         case .memory: MemoryMonitor.shared.show()
+        case .transfer: TransferStation.shared.show()
+        case .spaces: WorkspaceStore.shared.show()
         }
     }
 
@@ -376,13 +394,18 @@ private struct SettingsView: View {
         selection = controller.selection
     }
 
+    private var toolPage: Bool { selection.page == .spaces || selection.page == .transfer }
+
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
+            ViewThatFits(in: .vertical) {
+                sidebar
+                ScrollView(.vertical, showsIndicators: false) { sidebar.fixedSize(horizontal: false, vertical: true) }.frame(width: 199)
+            }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.20), value: selection.page)
             SettingsPages(page: selection.page, controller: controller, preferences: preferences)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(scheme == .dark ? Color(settingsRGB: 0x1A1E20) : .white)
+                .background(toolPage ? Color.toolCard : (scheme == .dark ? Color(settingsRGB: 0x1A1E20) : .white))
         }
         .ignoresSafeArea(.container, edges: .top)
     }
@@ -414,8 +437,10 @@ private struct SettingsView: View {
                 .padding(.bottom, dark ? 0.5 : 5)
             VStack(spacing: 3) {
                 navigation(.windows, .blue)
+                navigation(.spaces, .indigo)
                 navigation(.snipping, .teal)
                 navigation(.history, .purple)
+                navigation(.transfer, .orange)
                 navigation(.thermal, .cyan)
                 navigation(.memory, .green)
                 navigation(.excluded, .orange)
@@ -431,7 +456,7 @@ private struct SettingsView: View {
         .padding(.horizontal, 11)
         .frame(width: 199)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color(settingsRGB: dark ? 0x1C2835 : 0xF1F1F1).allowsHitTesting(false))
+        .background(Color(settingsRGB: dark ? (toolPage ? 0x262629 : 0x1C2835) : 0xF1F1F1).allowsHitTesting(false))
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color.primary.opacity(dark ? 0.12 : 0.07)).frame(width: pixelLength)
                 .allowsHitTesting(false).accessibilityHidden(true)
@@ -447,15 +472,15 @@ private struct SettingsView: View {
             HStack(spacing: 10) {
                 SettingsIcon(page.symbol, color)
                 Text(page.title).font(.system(size: 13.5, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(dark && selected ? Color(settingsRGB: 0xD6FFEF) : Color.primary)
+                    .foregroundStyle(dark && selected && !toolPage ? Color(settingsRGB: 0xD6FFEF) : Color.primary)
                 Spacer()
             }
             .padding(.horizontal, 9)
             .frame(height: 33)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: dark ? 14 : 9, style: .continuous)
-                        .fill(Color(settingsRGB: dark ? 0x214E49 : 0xCDE0F3))
+                    RoundedRectangle(cornerRadius: dark && !toolPage ? 14 : 9, style: .continuous)
+                        .fill(Color(settingsRGB: dark ? (toolPage ? 0x29476B : 0x214E49) : 0xCDE0F3))
                         .matchedGeometryEffect(id: "selection", in: navigationHighlight)
                         .transition(.identity)
                         .allowsHitTesting(false)
@@ -617,6 +642,9 @@ private struct SettingsDetail: View {
                               }) {
                 shortcutRow(.history, original: .defaultHistory, compact: true)
             }
+        case .transfer:
+            TransferSettings(keys: shortcutRow(.transfer, original: .defaultTransfer, compact: true))
+        case .spaces: WorkspaceSettings()
         case .thermal: ThermalSettings(monitor: controller.thermal, spacing: sectionSpacing)
         case .memory:
             let options = MemoryMonitor.shared.options
@@ -637,7 +665,7 @@ private struct SettingsDetail: View {
 
     private var iconStyle: SettingsIconStyle {
         switch active {
-        case .windows, .snipping, .about, .excluded: .plain
+        case .windows, .snipping, .transfer, .spaces, .about, .excluded: .plain
         case .thermal: .tinted
         default: .tile
         }
@@ -645,10 +673,17 @@ private struct SettingsDetail: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(active.title).font(.system(size: scheme == .dark ? 20 : 18, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
+            if active == .spaces { WorkspaceTitle() }
+            else {
+                Text(active.title).font(.system(size: scheme == .dark ? 20 : 18, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
             Spacer(minLength: 0)
             switch active {
+            case .transfer:
+                Button("打开中转站", systemImage: "tray.full") { controller.run(.transfer) }
+            case .spaces:
+                WorkspaceSwitchButton { controller.run(.spaces) }
             case .memory:
                 Button("查看系统监控", systemImage: "waveform.path.ecg") { controller.run(.memory) }
             case .windows:
@@ -746,10 +781,11 @@ private struct SettingsDetail: View {
             }
             rowDivider
             setting("自动检查更新", "arrow.triangle.2.circlepath", .green, detail: "安装更新并重启前会先征得你的确认", isOn: Binding(
-                get: { controller.updater.automaticallyChecksForUpdates },
+                get: { !AppBrand.trial && controller.updater.automaticallyChecksForUpdates },
                 set: { controller.updater.automaticallyChecksForUpdates = $0 }
             ))
         }
+        .disabled(AppBrand.trial)
         .padding(.top, ready && scheme == .dark ? 20 : 0)
     }
 
@@ -784,6 +820,8 @@ private struct SettingsDetail: View {
         let item: (title: String, detail: String, icon: String, color: Color) = switch action {
         case .overview: ("窗口管理", "查看、搜索与切换窗口", "rectangle.on.rectangle", .blue)
         case .snip: ("截图", "截取区域或窗口，识别文字或滚动截图", "viewfinder", .teal)
+        case .transfer: ("文件中转站", "集中暂存并拖出文件", "tray.full", .orange)
+        case .spaces: ("工作区", "保存并恢复窗口布局", "rectangle.3.group", .indigo)
         case .memory: ("系统监控", "查看实时网速、内存和进程详情", "waveform.path.ecg", .green)
         case .history: ("剪贴板历史", "开启记录后可搜索并粘贴历史内容", "doc.on.clipboard", .purple)
         case .pin: ("从剪贴板贴图", "截图时贴出选区，平时贴出图片或文字", "pin.fill", .orange)
@@ -887,6 +925,10 @@ private struct SettingsDetail: View {
                 shortcutRow(.history, original: .defaultHistory)
                 rowDivider.opacity(action == .history || action == .memory ? 0 : 1)
                 shortcutRow(.memory, original: .defaultMemory)
+                rowDivider
+                shortcutRow(.transfer, original: .defaultTransfer)
+                rowDivider
+                shortcutRow(.spaces, original: .defaultSpaces)
             }
             Button {
                 withAnimation(still ? nil : .smooth(duration: 0.17)) { interaction.showKeyboard.toggle() }
@@ -1194,9 +1236,11 @@ private struct HistorySettingsButton: View {
 struct SettingsSection<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     private let title: String?
+    private let grouped: Bool
     private let content: Content
 
-    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String? = nil, grouped: Bool = false, @ViewBuilder content: () -> Content) {
+        self.grouped = grouped
         self.title = title
         self.content = content()
     }
@@ -1209,9 +1253,12 @@ struct SettingsSection<Content: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, dark ? 4 : 14).padding(.vertical, dark ? 0 : 4)
+                .padding(.horizontal, dark && !grouped ? 4 : 14).padding(.vertical, dark && !grouped ? 0 : 4)
                 .background {
-                    if dark {
+                    if grouped {
+                        RoundedRectangle(cornerRadius: 11).fill(Color.toolGroup)
+                            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.7))
+                    } else if dark {
                         VStack(spacing: 0) {
                             Divider()
                             Spacer(minLength: 0)

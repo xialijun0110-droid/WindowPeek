@@ -31,9 +31,11 @@ private final class SnipButton: NSButton {
 
 // 新入口独立于标注栏，窄屏或靠边选区也不改变原有按钮的顺序和热区。
 final class SnipSelectionActions: NSView {
-    enum Action { case recognize, scroll }
-    static let naturalSize = CGSize(width: 220, height: 42)
+    enum Action { case recognize, scroll, redact, table }
+    static let naturalSize = CGSize(width: 429, height: 44)
     private let action: (Action) -> Void
+    private let redact = SnipButton(frame: .zero)
+    private let more = SnipButton(frame: .zero)
     private let scroll = SnipButton(frame: .zero)
 
     init(action: @escaping (Action) -> Void) {
@@ -61,11 +63,19 @@ final class SnipSelectionActions: NSView {
         }
         add(SnipButton(frame: .zero), x: 5, title: "识别文字", symbol: "text.viewfinder", color: .systemBlue)
         add(scroll, x: 114, title: "滚动截图", symbol: "arrow.up.and.down.square", color: .systemTeal)
+        add(redact, x: 220, title: "智能打码", symbol: "shield.lefthalf.filled", color: .systemBlue)
+        add(more, x: 322, title: "更多", symbol: "chevron.down", color: .labelColor)
     }
 
     required init?(coder: NSCoder) { fatalError() }
     override func mouseDown(with event: NSEvent) {}
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
+    func reviewing(_ active: Bool) {
+        redact.selected = active
+        for case let button as NSButton in subviews { button.isEnabled = !active || button === redact }
+        redact.toolTip = active ? "返回选区" : "智能打码"
+    }
 
     func update(pixels: CGSize, annotated: Bool) {
         let small = pixels.width < 48 || pixels.height < 64
@@ -74,7 +84,17 @@ final class SnipSelectionActions: NSView {
     }
 
     @objc private func choose(_ sender: NSButton) {
-        action(sender === scroll ? .scroll : .recognize)
+        if sender === more {
+            let menu = NSMenu()
+            let table = menu.addItem(withTitle: "识别表格", action: #selector(readTable), keyEquivalent: "")
+            table.target = self
+            table.image = NSImage(systemSymbolName: "tablecells", accessibilityDescription: nil)
+            menu.popUp(positioning: nil, at: CGPoint(x: 0, y: 0), in: more)
+        } else { action(sender === scroll ? .scroll : (sender === redact ? .redact : .recognize)) }
+    }
+
+    @objc private func readTable() {
+        action(.table)
     }
 }
 
@@ -116,9 +136,9 @@ final class SnipToolbar: NSView {
         self.action = action
         super.init(frame: .zero)
         wantsLayer = true
-        let compact = availableWidth < 610
+        let compact = availableWidth < 710
         let content = NSView(frame: .zero)
-        let size: CGFloat = 30, inset: CGFloat = 6, gap: CGFloat = 2
+        let size: CGFloat = compact ? 28 : 32, inset: CGFloat = compact ? 6 : 8, gap: CGFloat = 2
         var x = inset, y = compact ? inset + size + 4 : inset
         func add(_ kind: Action, _ symbol: String, _ title: String) {
             let button = SnipButton(frame: NSRect(x: x, y: y, width: size, height: size))
@@ -156,6 +176,7 @@ final class SnipToolbar: NSView {
         separator()
         add(.cancel, "xmark", "取消 Esc")
         add(.finish(.pin), "pin.fill", "贴图 P")
+        if TransferStation.shared.enabled { add(.finish(.transfer), "tray.full", "加入文件中转站") }
         add(.finish(.save), "square.and.arrow.down", "保存为 PNG ⌘S")
         add(.finish(.copy), "doc.on.doc", "复制到剪贴板 ↩")
         naturalSize = CGSize(width: x + inset - gap, height: size + inset * 2 + (compact ? size + 4 : 0))
@@ -305,6 +326,11 @@ final class SnipToolbar: NSView {
         }
         icon.isTemplate = true
         return icon
+    }
+
+    func reviewing(_ active: Bool) {
+        for (_,button) in items { button.isEnabled = !active }
+        toolTip = active ? "请先应用打码或取消，再继续标注和导出" : nil
     }
 
     func update(tool: SnipTool?, color: NSColor, width: CGFloat, canUndo: Bool, canRedo: Bool) {

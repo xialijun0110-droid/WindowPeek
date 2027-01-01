@@ -1,8 +1,10 @@
 # 星期五 · WindowPeek
 
-星期五是一款 macOS 菜单栏工具，支持窗口切换、截图贴图、文字识别（OCR）、滚动长截图和剪贴板历史。菜单栏可显示网速、内存占用、CPU 温度和风扇转速。
+星期五是一款 macOS 菜单栏工具。用它切换窗口、恢复桌面布局，把散落的文件一次拖走，或给截图打码、提取表格。菜单栏还能查看网速、内存、温度和本机端口。
 
 **[下载最新版](https://github.com/xialijun0110-droid/WindowPeek/releases/latest)** · macOS 14 及以上 · 支持 Apple 芯片和 Intel
+
+[工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
 
 <details>
 <summary>安装、旧版升级与首次打开提示</summary>
@@ -42,9 +44,86 @@
 
 </details>
 
+> 下方新版界面使用示例数据，图片会根据系统的深浅色偏好切换。
+
+## 一键工作区
+
+把浏览器放在左边，终端和访达放在右边。按 <kbd>⌃ ⌥ W</kbd>，点「保存当前布局」，选择要保留的窗口，取名后保存。下次再按同一组快捷键，用方向键选中工作区，按回车恢复布局。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workspace-dark.png">
+    <img src="docs/screenshots/workspace.png" width="1058" alt="工作区选择器中并排预览网页开发、专注写作、资料整理和阅读笔记四种布局">
+  </picture>
+</p>
+
+恢复布局需要「辅助功能」权限。默认只匹配已打开的窗口。在「设置 → 工作区」里，可以指定切换后聚焦的窗口，或开启「自动打开未运行的应用」。打开应用不会替你找回已关闭的文档或网页。
+
+## 文件中转站
+
+按 <kbd>⌃ ⌥ T</kbd>，或把文件拖到屏幕右边缘，分几次放入照片、文件夹和截图。选中文件后按空格预览，最后将「拖出全部」拖到邮件、聊天窗口或访达。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/transfer-station-dark.png">
+    <img src="docs/screenshots/transfer-station.png" width="476" alt="文件中转站已收集五项内容，正在拖入另外两个文件">
+  </picture>
+</p>
+
+截图、贴图和剪贴板中的图片也能直接加入中转站。清空列表会保留原文件。星期五生成的临时图片默认保留 24 小时，可在「设置 → 文件中转站」中调整。
+
+## 端口管理
+
+按 <kbd>⌥ ⇧ M</kbd> 打开「系统监控」，切到「端口管理」。例如开发服务启动时提示 5173 已占用，输入 `5173` 就能查看监听它的进程、PID 和地址。也可以按 TCP、UDP 筛选，给常用端口取名并收藏。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ports-dark.png">
+    <img src="docs/screenshots/ports.png" width="438" alt="系统监控中的端口管理，示例端口 5173 已收藏并命名为前端预览">
+  </picture>
+</p>
+
+「停止进程」只对可核验的当前用户开发服务开放。一个进程可能同时监听多个端口，确认前请检查受影响的服务。
+
 ## 截图贴图
 
-按 <kbd>⌥ ⇧ A</kbd>，点选窗口或拖动框选区域。文字识别和长图拼接都在本机完成。
+按 <kbd>⌥ ⇧ A</kbd>，点选窗口或拖动框选区域。文字识别、表格识别和长图拼接都在本机完成。
+
+### 智能打码
+
+点「智能打码」，勾选要遮挡的手机号、邮箱等信息。可添加关键词，或用「手动补选」补上遗漏区域。分享前请在原图上逐项检查。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/smart-redaction-dark.png">
+    <img src="docs/screenshots/smart-redaction.png" width="960" alt="在示例报名名单中遮挡手机号和邮箱，右侧可调整识别类别与遮挡方式">
+  </picture>
+</p>
+
+### 识别表格
+
+点「更多 → 识别表格」。选中单元格，左侧会高亮原图对应位置。双击可以改字，校对后点「复制为表格」粘贴到电子表格，也可以复制 Markdown 或导出 CSV。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/table-review-dark.png">
+    <img src="docs/screenshots/table-review.png" width="960" alt="对照西湖半日行程表校对单元格，两侧同时标出平湖秋月">
+  </picture>
+</p>
+
+### 长图编辑
+
+点「滚动截图」，向下滚动后点「完成」。用「删除中段」框住重复的内容，确认后上下两段会接在一起。还可以裁剪、标注、打码，或将长图分段导出。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/scroll-preview-dark.png">
+    <img src="docs/screenshots/scroll-preview.png" width="960" alt="长图编辑器左侧显示整图，右侧标出了待删除的中间段落">
+  </picture>
+</p>
+
+<details>
+<summary>查看文字识别、滚动截图、标注和贴图示例</summary>
 
 | 识别文字（OCR） | 滚动长截图 |
 | :---: | :---: |
@@ -53,6 +132,8 @@
 | **截图标注** | **悬浮贴图** |
 | [![用矩形、箭头和荧光笔标出标题与步行距离](docs/screenshots/annotation.png)](docs/screenshots/annotation.png) | [![西湖游记贴在屏幕上，悬浮工具条已锁定贴图](docs/screenshots/pinned-image.png)](docs/screenshots/pinned-image.png) |
 | 用箭头、荧光笔或马赛克标注，按回车复制。 | 按 <kbd>P</kbd> 贴出选区，或按 <kbd>⌥ ⇧ V</kbd> 贴出已复制的图片或[短文字](docs/screenshots/pinned-text.png)。 |
+
+</details>
 
 ## 窗口管理
 
@@ -91,13 +172,21 @@
 </details>
 
 <details>
-<summary>通用与快捷键设置 · 查看权限、登录启动和改键示例</summary>
+<summary>权限设置与默认快捷键</summary>
 
 在「通用」中检查屏幕录制和辅助功能权限，设置登录启动和自动更新。要修改上文的默认快捷键，在「快捷键」中点按当前组合键，再按下新组合键。
 
-| 通用 | 快捷键 |
-| :---: | :---: |
-| [![通用设置中的系统权限、登录启动与自动更新](docs/screenshots/general.png)](docs/screenshots/general.png) | [![自定义全局快捷键与键盘示意图](docs/screenshots/shortcuts.png)](docs/screenshots/shortcuts.png) |
+| 功能 | 默认快捷键 |
+| --- | --- |
+| 窗口总览 | <kbd>⌥ Tab</kbd> |
+| 一键工作区 | <kbd>⌃ ⌥ W</kbd> |
+| 文件中转站 | <kbd>⌃ ⌥ T</kbd> |
+| 截图 | <kbd>⌥ ⇧ A</kbd> |
+| 悬浮贴图 | <kbd>⌥ ⇧ V</kbd> |
+| 剪贴板历史 | <kbd>⌘ ⇧ V</kbd> |
+| 系统监控与端口管理 | <kbd>⌥ ⇧ M</kbd> |
+
+`⌃` Control　`⌥` Option　`⇧` Shift　`⌘` Command
 
 </details>
 
