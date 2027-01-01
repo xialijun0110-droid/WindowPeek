@@ -1,10 +1,10 @@
 # 星期五 · WindowPeek
 
-星期五是一款 macOS 菜单栏工具。用它切换窗口、恢复桌面布局，把散落的文件一次拖走，或给截图打码、提取表格。菜单栏还能查看网速、内存、温度和本机端口。
+星期五是一款 macOS 菜单栏工具。用它切换窗口、恢复桌面布局，把散落的文件一次拖走，或给截图打码、提取表格。你还可以在屏幕顶部查看 AI 任务状态，卸载应用前核对关联文件，或从菜单栏查看网速、内存、温度和本机端口。
 
 **[下载最新版](https://github.com/xialijun0110-droid/WindowPeek/releases/latest)** · macOS 14 及以上 · 支持 Apple 芯片和 Intel
 
-[工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
+[AI 任务灵动岛](#ai-任务灵动岛) · [应用深度卸载](#应用深度卸载) · [工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
 
 <details>
 <summary>安装、旧版升级与首次打开提示</summary>
@@ -45,6 +45,47 @@
 </details>
 
 > 下方新版界面使用示例数据，图片会根据系统的深浅色偏好切换。
+
+## AI 任务灵动岛
+
+在「设置 → AI 任务灵动岛」开启监控，选择 Codex、Claude Code 或两者。任务运行时，屏幕顶部会显示活跃数量。把指针移上去看各项目的进度，点图钉固定面板，按 <kbd>Esc</kbd> 收起。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-island-dark.png">
+    <img src="docs/screenshots/ai-island.png" width="386" alt="展开的灵动岛里有两个活跃任务，一个正在等待确认，一个正在编辑文件">
+  </picture>
+</p>
+
+- 点带箭头的任务返回 Codex 会话。点 Claude Code 任务右侧的复制按钮，可把继续会话的命令粘贴到终端。
+- 「等你确认」需要工具写入相应的事件。请回原会话检查并批准操作。任务结束后，顶部会短暂显示结果。
+- 监控默认关闭。开启后只在本机读取所选工具的会话日志，显示项目目录名、阶段和时间。星期五不保存对话正文，也不会替你批准请求。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-tasks-dark.png">
+    <img src="docs/screenshots/ai-tasks.png" width="832" alt="灵动岛设置里可选择任务来源、暂停监控或只看活跃会话">
+  </picture>
+</p>
+
+[查看浅色界面](docs/screenshots/ai-tasks.png) · [查看深色界面](docs/screenshots/ai-tasks-dark.png)
+
+## 应用深度卸载
+
+从菜单栏打开「应用深度卸载」，搜索应用或点「选择其他应用」。星期五会按应用标识查找当前用户目录中的缓存、日志、偏好设置等关联文件。点放大镜可在访达中核对文件。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-removal-dark.png">
+    <img src="docs/screenshots/app-removal.png" width="832" alt="卸载前按类型核对文件和容量，示例中额外勾选了缓存，仍保留偏好设置和应用数据">
+  </picture>
+</p>
+
+**默认只勾选应用本体。** 退出目标应用后，按需勾选关联文件，确认路径和容量，再移入废纸篓。检测到共用标识的其他版本时，关联文件会锁定。系统应用和星期五自身受保护，扫描范围不含共享容器和钥匙串。
+
+移入后可以在结果页点「恢复原位」。选择「彻底删除」会再次要求确认，只处理本次移入的项目，删除后无法恢复。
+
+[查看浅色界面](docs/screenshots/app-removal.png) · [查看深色界面](docs/screenshots/app-removal-dark.png)
 
 ## 一键工作区
 

@@ -220,7 +220,7 @@ private final class ExclusionCatalog: ObservableObject {
     }
 }
 
-private struct ApplicationSearchField: NSViewRepresentable {
+struct ApplicationSearchField: NSViewRepresentable {
     @Binding var query: String
 
     // 保留原生搜索框与输入法，只在控件边界内画一条细焦点线。

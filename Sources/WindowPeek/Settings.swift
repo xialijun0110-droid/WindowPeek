@@ -105,6 +105,8 @@ private enum SettingsPage: String, CaseIterable {
     case transfer = "文件中转站"
     case thermal = "风扇与温度"
     case memory = "系统监控"
+    case uninstall = "应用深度卸载"
+    case island = "AI 任务灵动岛"
     case excluded = "排除应用"
     case about = "关于"
 
@@ -121,6 +123,8 @@ private enum SettingsPage: String, CaseIterable {
         case .spaces: "rectangle.3.group"
         case .thermal: "fanblades.fill"
         case .memory: "waveform.path.ecg"
+        case .uninstall: "trash"
+        case .island: "capsule"
         case .excluded: "eye.slash"
         case .about: "info.circle"
         }
@@ -146,6 +150,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
     private var keyMonitor: Any?
 
     fileprivate let selection = SettingsSelection()
+    fileprivate let removal = RemovalModel()
     @Published fileprivate var message: String?
     @Published fileprivate var shortcutIssue: (action: HotKeyAction, text: String)?
     @Published fileprivate var additionNotice: String?
@@ -181,6 +186,8 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
 
     func showTransfer() { select(.transfer); show() }
     func showSpaces() { select(.spaces); show() }
+    func showUninstall() { select(.uninstall); show() }
+    func showIsland() { select(.island); show() }
     func showHistory() { select(.history); show() }
     func showMemory() { select(.memory); show() }
     func showThermal() { select(.thermal); show() }
@@ -394,13 +401,20 @@ private struct SettingsView: View {
         selection = controller.selection
     }
 
-    private var toolPage: Bool { selection.page == .spaces || selection.page == .transfer }
+    private var toolPage: Bool { [.spaces, .transfer, .uninstall, .island].contains(selection.page) }
 
     var body: some View {
         HStack(spacing: 0) {
             ViewThatFits(in: .vertical) {
                 sidebar
-                ScrollView(.vertical, showsIndicators: false) { sidebar.fixedSize(horizontal: false, vertical: true) }.frame(width: 199)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        sidebar.fixedSize(horizontal: false, vertical: true)
+                    }
+                    .onChange(of: selection.page, initial: true) { _, page in
+                        proxy.scrollTo(page)
+                    }
+                }.frame(width: 199)
             }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.20), value: selection.page)
             SettingsPages(page: selection.page, controller: controller, preferences: preferences)
@@ -443,6 +457,8 @@ private struct SettingsView: View {
                 navigation(.transfer, .orange)
                 navigation(.thermal, .cyan)
                 navigation(.memory, .green)
+                navigation(.island, .indigo)
+                navigation(.uninstall, .red)
                 navigation(.excluded, .orange)
             }
             if dark {
@@ -490,6 +506,7 @@ private struct SettingsView: View {
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .buttonStyle(SettingsPressStyle())
+        .id(page)
     }
 }
 
@@ -578,6 +595,19 @@ private final class SettingsInteraction: ObservableObject {
     @Published var canUpdate = false
 }
 
+// 设置窗口会预热隐藏页，等用户真正切到卸载页再开始枚举。
+private struct RemovalPage: View {
+    let model: RemovalModel
+    @ObservedObject var selection: SettingsSelection
+
+    var body: some View {
+        RemovalView(model: model)
+            .task(id: selection.page) {
+                if selection.page == .uninstall { await model.refresh() }
+            }
+    }
+}
+
 private struct SettingsDetail: View {
     @ObservedObject var controller: SettingsController
     @ObservedObject var preferences: Preferences
@@ -590,7 +620,12 @@ private struct SettingsDetail: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if active == .excluded {
+            if active == .uninstall {
+                RemovalPage(model: controller.removal, selection: controller.selection)
+                    .frame(maxWidth: 650).padding(.horizontal, SettingsLayout.sideInset)
+                    .padding(.top, 6).padding(.bottom, 16)
+                    .frame(maxWidth: .infinity)
+            } else if active == .excluded {
                 SettingsExclusions(preferences: preferences)
                     .frame(maxWidth: 610).padding(.horizontal, SettingsLayout.sideInset)
                     .padding(.top, 6).padding(.bottom, 16)
@@ -645,6 +680,8 @@ private struct SettingsDetail: View {
         case .transfer:
             TransferSettings(keys: shortcutRow(.transfer, original: .defaultTransfer, compact: true))
         case .spaces: WorkspaceSettings()
+        case .uninstall: EmptyView()
+        case .island: IslandSettings(island: .shared)
         case .thermal: ThermalSettings(monitor: controller.thermal, spacing: sectionSpacing)
         case .memory:
             let options = MemoryMonitor.shared.options
@@ -665,7 +702,7 @@ private struct SettingsDetail: View {
 
     private var iconStyle: SettingsIconStyle {
         switch active {
-        case .windows, .snipping, .transfer, .spaces, .about, .excluded: .plain
+        case .windows, .snipping, .transfer, .spaces, .island, .uninstall, .about, .excluded: .plain
         case .thermal: .tinted
         default: .tile
         }

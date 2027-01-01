@@ -76,6 +76,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             TransferStation.shared.suspended = true
             WorkspaceStore.shared.dismiss()
             self?.history.suspend(true)
+            TaskIsland.shared.suspend(true)
             self?.memory.suspend(true)
             self?.thermal.suspend(true)
             self?.toast?.orderOut(nil)
@@ -83,9 +84,13 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         previews.onResume = { [weak self] in
             TransferStation.shared.suspended = false
             self?.history.suspend(false)
+            TaskIsland.shared.suspend(false)
             self?.memory.suspend(false)
             self?.thermal.suspend(false)
         }
+        TaskIsland.shared.settings = { [weak self] in self?.settings.showIsland() }
+        TaskIsland.shared.captureActive = { [weak self] in self?.snips.isActive == true }
+        TaskIsland.shared.start()
         previews.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.statusIcon()
@@ -116,6 +121,9 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(togglePins, #selector(toggleAllPins), "eye")
         add(closePins, #selector(closeAllPins), "xmark.rectangle")
         updatePinMenu()
+        menu.addItem(.separator())
+        add(NSMenuItem(title: "AI 任务灵动岛", action: nil, keyEquivalent: ""), #selector(showIsland), "capsule")
+        add(NSMenuItem(title: "应用深度卸载…", action: nil, keyEquivalent: ""), #selector(showUninstall), "trash")
         menu.addItem(.separator())
         let prefs = menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",")
         prefs.target = self
@@ -195,7 +203,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let action = HotKeyAction.allCases.first(where: { shouldRegister($0) && !hotKey.isRegistered($0) }) {
             settings.show(shortcutError: "\(title(action))快捷键已被占用，请重新录入。", action: action)
         } else if AppBrand.trial || !UserDefaults.standard.bool(forKey: "welcomed") {
-            if AppBrand.trial { settings.showTransfer() } else { settings.show() }
+            if AppBrand.trial { settings.showIsland() } else { settings.show() }
             UserDefaults.standard.set(true, forKey: "welcomed")
         }
     }
@@ -329,6 +337,14 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if alert.runModal() == .alertSecondButtonReturn { pins.closeAll() }
     }
 
+    @objc private func showIsland() {
+        TaskIsland.shared.reveal()
+    }
+
+    @objc private func showUninstall() {
+        settings.showUninstall()
+    }
+
     @objc private func showSpaces() {
         panel?.dismiss(); shelf?.dismiss(); memory.close()
         WorkspaceStore.shared.show()
@@ -370,6 +386,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard !snips.isActive else { return }
         panel?.dismiss()
         toast?.orderOut(nil)
+        TaskIsland.shared.hideForCapture()
         snips.start()
     }
 
@@ -397,6 +414,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         updateDriver.cancelRetry()
+        TaskIsland.shared.suspend(true)
         hotKey.unregister()
         shelf?.dismiss()
         memory.stop()
