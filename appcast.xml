@@ -5,16 +5,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>星期五</title>
         <sparkle:bundleIdentifier>io.github.xialijun0110-droid.WindowPeek</sparkle:bundleIdentifier>
         <item>
-            <title>2.4.0</title>
-            <pubDate>Fri, 01 Jan 2027 23:28:09 +0800</pubDate>
+            <title>2.5.0</title>
+            <pubDate>Sat, 02 Jan 2027 00:56:21 +0800</pubDate>
             <link>https://github.com/xialijun0110-droid/WindowPeek</link>
-            <sparkle:version>18</sparkle:version>
-            <sparkle:shortVersionString>2.4.0</sparkle:shortVersionString>
+            <sparkle:version>19</sparkle:version>
+            <sparkle:shortVersionString>2.5.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/xialijun0110-droid/WindowPeek/releases/download/v2.4.0/WindowPeek-2.4.0.dmg" length="12309688" type="application/octet-stream" sparkle:edSignature="IrXK+k0W7eVD4as9elN915kpNqYkPMM8Zv8HGA9sHSPCLydxb1O7Xve5HFLa2dCFGga5oxSpMczG9vlz5wdyCA=="></enclosure>
+            <enclosure url="https://github.com/xialijun0110-droid/WindowPeek/releases/download/v2.5.0/WindowPeek-2.5.0.dmg" length="13194100" type="application/octet-stream" sparkle:edSignature="uBgGGWaX2wuAWK+Ubg9hXm52qikLrkzBERnrl2LUt7QFEa2EXqiiXMWszkaRZRl4V4lVmUfycjhoIV5LJpw1Dg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: LDz3QJWCwVopI0Sjt+q9EMrxHAB7frvXx3/3DcTqoQxGVNjXlGlwsYLFXxNQ1jIueq79lYPdmW9sMmPnj6isBQ==
+edSignature: BmqqKOTs5nQkT9h8Wmo73NTQFeXJl8irbpWafDXdRb5E8ULOv7ehnO9dfaXYn+hPsT/ISLUS3/uKvpbsBd46Dg==
 length: 1233
 -->
