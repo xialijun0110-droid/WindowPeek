@@ -235,6 +235,56 @@ struct RemovalAndIslandTests {
         #expect(mid.towards(b, progress: 1.1) == b)
     }
 
+    @Test func islandHoverFollowsTheVisiblePanelOnReversal() {
+        let display = CGRect(x: -1512, y: 80, width: 1512, height: 982)
+        let layout = IslandGeometry(frame: display, safeTop: 0, left: nil, right: nil)
+        let compact = IslandPose(size: layout.rect(expanded: false, available: display.size).size, open: 0)
+        let full = IslandPose(size: layout.rect(expanded: true, available: display.size).size, open: 1)
+        let middle = compact.towards(full, progress: 0.5)
+        let bottom = CGPoint(x: layout.center, y: layout.top - full.size.height + 8)
+        // 展开时可直接移向列表底部，收起后空白区域不应触发二次展开。
+        #expect(layout.contains(bottom, size: middle.hoverSize(towards: full)))
+        #expect(!layout.contains(bottom, size: middle.hoverSize(towards: compact)))
+        #expect(!layout.contains(bottom, size: compact.size))
+        let edge = CGPoint(x: layout.center + middle.size.width / 2 - 1, y: layout.top - 12)
+        #expect(layout.contains(edge, size: middle.hoverSize(towards: compact)))
+        #expect(!layout.contains(edge, size: compact.size))
+    }
+
+    @Test func islandPointerAtScreenTopAndOutsideEdges() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let layout = IslandGeometry(frame: screen, safeTop: 32,
+                                    left: CGRect(x: 0, y: 950, width: 664, height: 32),
+                                    right: CGRect(x: 848, y: 950, width: 664, height: 32))
+        let rect = layout.rect(expanded: false, available: screen.size)
+        #expect(layout.contains(CGPoint(x: layout.center, y: screen.maxY), size: rect.size))
+        #expect(!layout.contains(CGPoint(x: rect.minX - 1, y: rect.midY), size: rect.size))
+        #expect(!layout.contains(CGPoint(x: rect.maxX + 1, y: rect.midY), size: rect.size))
+        #expect(!layout.contains(CGPoint(x: rect.midX, y: rect.minY - 1), size: rect.size))
+    }
+
+    @MainActor @Test func islandIconsFollowHeadlineAndDeduplicateActiveSources() {
+        let codex = AgentSession(source: .codex, uuid: UUID(), project: "Demo", phase: .working, updated: Date())
+        let claude = AgentSession(source: .claude, uuid: UUID(), project: "Demo", phase: .waiting, updated: Date())
+        #expect(IslandHeader.sources(headline: nil, active: []).isEmpty)
+        #expect(IslandHeader.sources(headline: .codex, active: []) == [.codex])
+        #expect(IslandHeader.sources(headline: .codex, active: [codex, codex]) == [.codex])
+        #expect(IslandHeader.sources(headline: .claude, active: [codex, claude, codex]) == [.claude, .codex])
+        #expect(IslandHeader.sources(headline: .codex, active: [claude]) == [.codex, .claude])
+    }
+
+    @MainActor @Test func islandDistinguishesOnlyRepeatedProjectsInTheSameSource() {
+        let codex = AgentSession(source: .codex, uuid: UUID(), project: "WindowPeek", updated: Date())
+        let claude = AgentSession(source: .claude, uuid: UUID(), project: "WindowPeek", updated: Date())
+        let second = AgentSession(source: .claude, uuid: UUID(), project: "WindowPeek", updated: Date())
+        let other = AgentSession(source: .claude, uuid: UUID(), project: "API", updated: Date())
+        #expect(SessionRows.repeatedProjects([codex, claude, other]).isEmpty)
+        let repeated = SessionRows.repeatedProjects([codex, claude, other, second])
+        #expect(repeated[.codex] == nil)
+        #expect(repeated[.claude] == Set(["WindowPeek"]))
+        #expect(SessionRows.repeatedProjects([other, second, claude]) == repeated)
+    }
+
     @MainActor @Test func rowsRemainStableDuringInteraction() {
         let a = AgentSession(source: .codex, uuid: UUID(), project: "First", updated: Date())
         let b = AgentSession(source: .claude, uuid: UUID(), project: "Second", updated: Date())

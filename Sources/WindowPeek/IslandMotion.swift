@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// 窗口与内容共用同一条时间轴。反向时以当前画面为起点，不回到上一段的端点。
+// 裁剪区域和内容共用同一条时间轴。反向时以当前画面为起点，不回到上一段的端点。
 struct IslandPose: Equatable {
     var size: CGSize
     var open: CGFloat
@@ -10,6 +10,11 @@ struct IslandPose: Equatable {
     var opacity: CGFloat {
         let t = min(1, max(0, (open - 0.42) / 0.58))
         return t * t * (3 - 2 * t)
+    }
+
+    // 指针可以先移向即将出现的任务行。反向收起时，只有仍看得见的区域能触发展开。
+    func hoverSize(towards target: Self) -> CGSize {
+        target.open > open ? target.size : size
     }
 
     func towards(_ target: Self, progress: Double) -> Self {
@@ -28,6 +33,7 @@ struct IslandPose: Equatable {
     private let island: TaskIsland
     private let cap: NSHostingView<IslandHeader>
     private let bodyHost: NSHostingView<IslandBody>
+    private let clip = CALayer()
     private var tracking: NSTrackingArea?
     private var link: CADisplayLink?
     private var start = 0.0
@@ -50,8 +56,10 @@ struct IslandPose: Equatable {
         super.init(frame: CGRect(origin: .zero, size: compact.size))
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
-        layer?.masksToBounds = true
-        layer?.cornerCurve = .continuous
+        clip.backgroundColor = NSColor.black.cgColor
+        clip.anchorPoint = CGPoint(x: 0.5, y: 0)
+        clip.cornerCurve = .continuous
+        layer?.mask = clip
         cap.sizingOptions = []
         bodyHost.sizingOptions = []
         cap.safeAreaRegions = []
@@ -73,12 +81,26 @@ struct IslandPose: Equatable {
         }
     }
 
-    override func mouseEntered(with event: NSEvent) { island.pointer(true) }
-    override func mouseExited(with event: NSEvent) { island.pointer(false) }
+    override func mouseEntered(with event: NSEvent) { trackPointer() }
+    override func mouseExited(with event: NSEvent) { trackPointer() }
+
+    private func trackPointer() {
+        guard let window, window.isVisible else { return }
+        let point = NSEvent.mouseLocation
+        let animating = link != nil
+        if animating {
+            // 画布中尚未显现的部分不能挡住下面的应用。
+            let transparent = !anchor.contains(point, size: pose.size)
+            if window.ignoresMouseEvents != transparent { window.ignoresMouseEvents = transparent }
+        }
+        let region = animating ? pose.hoverSize(towards: goal) : pose.size
+        island.pointer(anchor.contains(point, size: region), animating: animating)
+    }
 
     func stop() {
         link?.invalidate()
         link = nil
+        if window?.ignoresMouseEvents == true { window?.ignoresMouseEvents = false }
     }
 
     func move(on screen: NSScreen, expanded: Bool, count: Int, hide: Bool) {
@@ -93,13 +115,9 @@ struct IslandPose: Equatable {
         if !window.isVisible || relocate {
             stop()
             pose = IslandPose(size: layout.rect(expanded: false, available: screen.frame.size).size, open: 0)
-            apply()
-        } else if next == goal && link != nil { return }
-
-        // 面板伸缩时只裁剪最终宽度的内容，避免文字每帧重新换行。
-        if expanded {
-            if pose.open < 1 { bodyHost.setFrameSize(CGSize(width: target.width, height: target.height - layout.height)) }
-            bodyHost.isHidden = false
+        } else if next == goal && (link != nil || next == pose) {
+            if hide && link == nil { orderOut() }
+            return
         }
         goal = next
         stop()
@@ -107,54 +125,87 @@ struct IslandPose: Equatable {
             finish()
             return
         }
+
+        // 只在动画边界调整窗口和 SwiftUI 布局。中途反向时保留已有画布。
+        let canvas = CGSize(width: max(window.frame.width, next.size.width),
+                            height: max(window.frame.height, next.size.height))
+        prepare(canvas)
         from = pose
         let distance = abs(from.open - goal.open)
-        duration = distance == 0 ? 0.19 : (expanded ? 0.29 : 0.235) * max(0.42, distance)
-        start = CACurrentMediaTime()
+        duration = distance == 0 ? 0.19 : (expanded ? 0.245 : 0.195) * max(0.42, distance)
+        start = 0
         let driver = screen.displayLink(target: self, selector: #selector(step(_:)))
+        let rate = Float(screen.maximumFramesPerSecond)
+        if rate > 60 {
+            driver.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: rate, preferred: rate)
+        }
         driver.add(to: .main, forMode: .common)
         link = driver
+        trackPointer()
     }
 
     @objc private func step(_ sender: CADisplayLink) {
         guard link === sender else { return }
-        let fraction = (CACurrentMediaTime() - start) / duration
+        // 首次布局或切换外观较慢时，从首帧开始计时，避免直接跳过动画前半段。
+        if start == 0 { start = sender.timestamp }
+        let fraction = (sender.targetTimestamp - start) / duration
         if fraction >= 1 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             finish()
         } else {
             pose = from.towards(goal, progress: fraction)
             apply()
+            trackPointer()
         }
     }
 
     private func finish() {
         stop()
         pose = goal
-        apply()
+        prepare(goal.size)
         if pose.open == 0 {
             bodyHost.isHidden = true
-            if hideAtEnd { window?.orderOut(nil) }
+            if hideAtEnd { orderOut() }
         }
+        trackPointer()
     }
 
-    private func apply() {
+    private func orderOut() {
+        window?.orderOut(nil)
+        island.pointer(false)
+    }
+
+    private func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+
+    private func prepare(_ size: CGSize) {
         guard let window else { return }
-        func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
-        let w = pixel(pose.size.width), h = pixel(pose.size.height)
-        let frame = CGRect(x: pixel(anchor.center - w / 2), y: anchor.top - h, width: w, height: h)
+        let frame = CGRect(x: pixel(anchor.center - size.width / 2), y: anchor.top - size.height,
+                           width: size.width, height: size.height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if window.frame != frame { window.setFrame(frame, display: false) }
-        layer?.cornerRadius = pose.radius
-        layer?.maskedCorners = anchor.gap > 0 ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] :
+        clip.maskedCorners = anchor.gap > 0 ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] :
             [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        cap.frame = CGRect(x: 0, y: 0, width: w, height: anchor.height)
-        if pose.open == 1 && !bodyHost.isHidden {
-            bodyHost.setFrameSize(CGSize(width: w, height: h - anchor.height))
+        clip.position = CGPoint(x: size.width / 2, y: 0)
+        cap.frame = CGRect(x: 0, y: 0, width: size.width, height: anchor.height)
+        if goal.open == 1 {
+            let body = CGSize(width: goal.size.width, height: goal.size.height - anchor.height)
+            if bodyHost.frame.size != body { bodyHost.setFrameSize(body) }
+            bodyHost.isHidden = false
         }
-        bodyHost.setFrameOrigin(CGPoint(x: pixel((w - bodyHost.frame.width) / 2),
-                                        y: anchor.height + pixel((1 - pose.opacity) * 7)))
-        bodyHost.alphaValue = pose.opacity
+        apply()
+        CATransaction.commit()
+    }
+
+    private func apply() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clip.bounds = CGRect(origin: .zero, size: pose.size)
+        clip.cornerRadius = pose.radius
+        let opacity = pose.opacity
+        let origin = CGPoint(x: pixel((bounds.width - bodyHost.frame.width) / 2),
+                             y: anchor.height + pixel((1 - opacity) * 7))
+        if bodyHost.frame.origin != origin { bodyHost.setFrameOrigin(origin) }
+        if bodyHost.alphaValue != opacity { bodyHost.alphaValue = opacity }
         CATransaction.commit()
     }
 }

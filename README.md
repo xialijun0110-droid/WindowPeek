@@ -1,6 +1,6 @@
 # 星期五 · WindowPeek
 
-星期五是一款 macOS 菜单栏工具。用它切换窗口、恢复桌面布局，把散落的文件一次拖走，或给截图打码、提取表格。你还可以在屏幕顶部查看 AI 任务状态，卸载应用前核对关联文件，或从菜单栏查看网速、内存、温度和本机端口。
+星期五是一款 macOS 菜单栏工具。用它切换窗口、恢复桌面布局，把散落的文件一次拖走，或给截图打码、提取表格。你还可以在屏幕顶部查看 Codex 和 Claude Code 正在处理的项目，卸载应用前核对关联文件，或从菜单栏查看网速、内存、温度和本机端口。
 
 **[下载最新版](https://github.com/xialijun0110-droid/WindowPeek/releases/latest)** · macOS 14 及以上 · 支持 Apple 芯片和 Intel
 
@@ -48,27 +48,31 @@
 
 ## AI 任务灵动岛
 
-在「设置 → AI 任务灵动岛」开启监控，选择 Codex、Claude Code 或两者。任务运行时，屏幕顶部会显示活跃数量。把指针移上去看各项目的进度，点图钉固定面板，按 <kbd>Esc</kbd> 收起。
+在「设置 → AI 任务灵动岛」开启监控，选择 Codex、Claude Code 或两者。屏幕顶部会显示智能体图标和活跃任务数。两个智能体同时工作时，图标会并排显示。
+
+把指针移到灵动岛上，展开后就能看到每个智能体正在处理的项目和当前进度。如果同一个智能体在同名项目中开了多个会话，智能体名称旁还会显示会话编号的后六位。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-island-dark.png">
-    <img src="docs/screenshots/ai-island.png" width="386" alt="展开的灵动岛里有两个活跃任务，一个正在等待确认，一个正在编辑文件">
+    <img src="docs/screenshots/ai-island.png" width="386" alt="Codex 在 WindowPeek 项目等待确认，Claude Code 正在为 Design System 编辑文件">
   </picture>
 </p>
 
+- 开启「悬停展开」后，指针停留时展开，移开后自动收起。收起途中移回指针，面板会从当前位置重新展开。点图钉固定面板，按 <kbd>Esc</kbd> 收起。
 - 点带箭头的任务返回 Codex 会话。点 Claude Code 任务右侧的复制按钮，可把继续会话的命令粘贴到终端。
 - 「等你确认」需要工具写入相应的事件。请回原会话检查并批准操作。任务结束后，顶部会短暂显示结果。
+- 图标取自本机安装的客户端，读取不到时使用备用图标。
 - 监控默认关闭。开启后只在本机读取所选工具的会话日志，显示项目目录名、阶段和时间。星期五不保存对话正文，也不会替你批准请求。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-tasks-dark.png">
-    <img src="docs/screenshots/ai-tasks.png" width="832" alt="灵动岛设置里可选择任务来源、暂停监控或只看活跃会话">
+    <img src="docs/screenshots/ai-tasks.png" width="832" alt="设置页按图标、智能体名称和项目名列出最近 24 小时的 Codex 和 Claude Code 会话">
   </picture>
 </p>
 
-[查看浅色界面](docs/screenshots/ai-tasks.png) · [查看深色界面](docs/screenshots/ai-tasks-dark.png)
+[浅色灵动岛](docs/screenshots/ai-island.png) · [深色灵动岛](docs/screenshots/ai-island-dark.png) · [浅色设置页](docs/screenshots/ai-tasks.png) · [深色设置页](docs/screenshots/ai-tasks-dark.png)
 
 ## 应用深度卸载
 

@@ -28,7 +28,7 @@ struct IslandActivity: View {
                     .scaleEffect(glowing && !still ? 1.12 : 1)
                     .background {
                         if phase == .waiting {
-                            Circle().fill(Color.orange.opacity(glowing ? 0.30 : 0.09)).frame(width: 26, height: 26)
+                            Circle().fill(Color.orange.opacity(glowing ? 0.30 : 0.09)).frame(width: 21, height: 21)
                         }
                     }
             }
@@ -49,32 +49,71 @@ struct IslandActivity: View {
 struct IslandHeader: View {
     @ObservedObject var island: TaskIsland
 
+    // 顶部状态属于首个任务，另一来源仅在有活跃会话时显示。每个来源最多显示一次。
+    static func sources(headline: AgentSource?, active: [AgentSession]) -> [AgentSource] {
+        guard let headline else { return [] }
+        guard let other = active.first(where: { $0.source != headline }) else { return [headline] }
+        return [headline, other.source]
+    }
+
     var body: some View {
-        let phase = island.headline?.phase
-        let active = island.active.count
-        let layout = island.geometry
+        let headline = island.headline
+        let active = island.active
+        let sources = Self.sources(headline: headline?.source, active: active)
+        let names = sources.map(\.rawValue).joined(separator: "、")
         Button {
             if island.pinned { island.collapse() } else { island.reveal() }
         } label: {
-            HStack(spacing: 0) {
-                Group {
-                    if let phase { IslandActivity(phase: phase) }
-                    else { Image(systemName: "sparkles") }
-                }.frame(width: 40)
-                if layout.gap > 0 { Color.clear.frame(width: layout.gap) }
-                else { Text(phase?.rawValue ?? "AI 任务").font(.callout.weight(.semibold)).frame(minWidth: 66) }
-                Group {
-                    if island.pinned { Image(systemName: "chevron.up") }
-                    else if active == 0 { Image(systemName: phase == .completed ? "checkmark" : "exclamationmark") }
-                    else { Text("\(active)").monospacedDigit().bold() }
-                }.frame(width: 40)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black).contentShape(Rectangle())
+            IslandCap(sources: sources, phase: headline?.phase, count: active.count,
+                      gap: island.geometry.gap, pinned: island.pinned)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("AI 任务，\(active) 个活跃，\(phase?.rawValue ?? "无任务")，\(island.pinned ? "收起" : "固定展开")")
+        .accessibilityLabel("AI 任务，\(names)，\(active.count) 个活跃，\(headline?.phase.rawValue ?? "无任务")，\(island.pinned ? "收起" : "固定展开")")
+    }
+}
+
+private struct IslandCap: View {
+    let sources: [AgentSource]
+    let phase: AgentSession.Phase?
+    let count: Int
+    let gap: CGFloat
+    let pinned: Bool
+
+    var body: some View {
+        let side: CGFloat = gap > 0 ? 40 : 36
+        let pairSize: CGFloat = gap > 0 ? 23 : 21
+        HStack(spacing: 0) {
+            HStack(spacing: -7) {
+                if let first = sources.first {
+                    AgentIcon(source: first, size: sources.count > 1 ? pairSize : 27).zIndex(1)
+                    if sources.count > 1 { AgentIcon(source: sources[1], size: pairSize) }
+                } else {
+                    Image(systemName: "sparkles")
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .frame(width: side)
+            if gap > 0 {
+                Color.clear.frame(width: gap)
+            } else {
+                Text(sources.count == 1 ? sources[0].rawValue : "AI 任务")
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.92).frame(width: 76)
+            }
+            HStack(spacing: 3) {
+                if pinned {
+                    Image(systemName: "chevron.up")
+                } else {
+                    if let phase { IslandActivity(phase: phase) }
+                    if count > 0 {
+                        Text("\(count)").font(.callout.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
+                    }
+                }
+            }.frame(width: side)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black).contentShape(Rectangle())
     }
 }
 
@@ -101,7 +140,6 @@ struct IslandContents: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
-                Image(systemName: "capsule.tophalf.filled").foregroundStyle(Color.toolLink)
                 Text("AI 任务").font(.system(size: 15, weight: .semibold))
                 Text("\(rows.filter { $0.phase.active }.count) 个活跃")
                     .font(.callout).foregroundStyle(Color.settingsSecondary)
@@ -152,10 +190,25 @@ struct SessionRows: View {
         return order.compactMap { current[$0] } + rows.filter { !ids.contains($0.id) }
     }
 
+    // 同一个智能体在同名项目里并行运行时才补充短编号，正常任务不显示内部标识。
+    static func repeatedProjects(_ rows: [AgentSession]) -> [AgentSource: Set<String>] {
+        var seen = [AgentSource: Set<String>]()
+        var repeated = [AgentSource: Set<String>]()
+        for row in rows {
+            if !seen[row.source, default: []].insert(row.project).inserted {
+                repeated[row.source, default: []].insert(row.project)
+            }
+        }
+        return repeated
+    }
+
     var body: some View {
-        VStack(spacing: 2) {
+        let repeated = Self.repeatedProjects(rows)
+        LazyVStack(spacing: 2) {
             ForEach(Self.ordered(rows, by: order)) { session in
-                SessionLine(session: session, action: open, copy: copy)
+                SessionLine(session: session,
+                            distinguish: repeated[session.source]?.contains(session.project) == true,
+                            action: open, copy: copy)
             }
         }
         .onHover { inside in order = inside ? rows.map(\.id) : nil }
@@ -166,8 +219,39 @@ struct SessionRows: View {
     }
 }
 
+private struct SessionIdentity: View {
+    let source: AgentSource
+    let project: String
+    var suffix: String? = nil
+    var updated: Date? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AgentIcon(source: source, size: 40)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(source.rawValue).font(.body.weight(.semibold)).layoutPriority(1)
+                    if let suffix {
+                        Text(suffix).font(.system(.caption, design: .monospaced)).foregroundStyle(Color.settingsSecondary)
+                    }
+                }
+                HStack(spacing: 4) {
+                    Text(project).truncationMode(.middle)
+                    if let updated {
+                        Text("·")
+                        Text(updated, style: .relative).fixedSize()
+                    }
+                }
+                .font(.callout).foregroundStyle(Color.settingsSecondary)
+            }
+            .lineLimit(1)
+        }
+    }
+}
+
 private struct SessionLine: View {
     let session: AgentSession
+    let distinguish: Bool
     let action: (AgentSession) -> Void
     let copy: (AgentSession) -> Void
     @PanelState private var inside = false
@@ -175,40 +259,41 @@ private struct SessionLine: View {
     private var canOpen: Bool { session.link != nil && Self.codexAvailable }
 
     private var summary: some View {
-        HStack(spacing: 10) {
-            Image(systemName: session.source.symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(session.source == .codex ? Color.toolLink : Color.panel(0xA74723, 0xFFAE86))
-                .frame(width: 32, height: 32).background(Color.toolCard, in: RoundedRectangle(cornerRadius: 9))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(session.project).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                HStack(spacing: 4) {
-                    Text(session.source.rawValue)
-                    if !session.phase.active { Text("·"); Text(session.updated, style: .relative) }
-                }.font(.callout).foregroundStyle(Color.settingsSecondary).lineLimit(1)
-            }
-            Spacer(minLength: 2)
-            VStack(alignment: .trailing, spacing: 4) {
+        HStack(spacing: 8) {
+            SessionIdentity(source: session.source, project: session.project,
+                            suffix: distinguish ? session.shortID : nil,
+                            updated: session.phase.active ? nil : session.updated)
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 3) {
                 Label(session.phase.rawValue, systemImage: session.phase.symbol)
-                    .font(.callout.weight(.medium)).foregroundStyle(session.phase.tint)
+                    .font(.callout.weight(.semibold)).foregroundStyle(session.phase.tint)
                 Text(session.detail).font(.caption).foregroundStyle(Color.settingsSecondary)
             }.lineLimit(1).fixedSize()
-            if canOpen { Image(systemName: "arrow.up.right").font(.callout).foregroundStyle(Color.settingsSecondary) }
-        }.frame(maxWidth: .infinity, minHeight: 55).contentShape(Rectangle())
+        }
+        .frame(maxWidth: .infinity, minHeight: 55)
+        .accessibilityElement(children: .combine)
     }
 
     var body: some View {
         HStack(spacing: 5) {
             if canOpen {
-                Button { action(session) } label: { summary }
-                    .buttonStyle(SettingsPressStyle()).accessibilityHint("打开 Codex 会话")
-                    .help("打开 Codex 会话 · \(session.shortID)")
+                Button { action(session) } label: {
+                    HStack(spacing: 5) {
+                        summary
+                        Image(systemName: "arrow.up.right")
+                            .font(.callout.weight(.medium)).foregroundStyle(Color.settingsSecondary)
+                            .frame(width: 28, height: 28).accessibilityHidden(true)
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(SettingsPressStyle()).accessibilityHint("打开 Codex 会话")
+                .help("打开 Codex · \(session.project) · \(session.shortID)")
             } else {
-                summary.help("\(session.source.rawValue) · \(session.shortID)")
+                summary.help("\(session.source.rawValue) · \(session.project) · \(session.shortID)")
                 FridayToolButton("doc.on.doc", "复制终端继续命令") { copy(session) }
+                    .accessibilityLabel("复制 \(session.source.rawValue) · \(session.project) 的继续命令")
             }
         }
-        .padding(.horizontal, 10).frame(height: 55)
+        .padding(.horizontal, 8).frame(height: 55)
         .background(inside ? Color.toolSelection : .clear, in: RoundedRectangle(cornerRadius: 10))
         .onHover { inside = $0 }
         .contextMenu { Button("复制继续命令") { copy(session) } }
@@ -223,6 +308,8 @@ struct IslandSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let enabledSources = island.sources
+        let previewSources = AgentSource.allCases.filter { enabledSources.contains($0) }
         VStack(alignment:.leading,spacing:14) {
             VStack(spacing:0) {
                 HStack(spacing:12) {
@@ -238,9 +325,15 @@ struct IslandSettings: View {
                 Divider().padding(.horizontal,14)
                 HStack(spacing:12) {
                     ForEach(AgentSource.allCases,id:\.self) { source in
-                        Toggle(source.rawValue,isOn:source == .codex ? $island.codex : $island.claude)
-                            .toggleStyle(.checkbox)
-                            .disabled(island.sources == [source])
+                        Toggle(isOn: source == .codex ? $island.codex : $island.claude) {
+                            HStack(spacing: 4) {
+                                AgentIcon(source: source, size: 24)
+                                Text(source.rawValue).font(.body.weight(.medium))
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(enabledSources == [source])
                     }
                     Spacer()
                     HStack(spacing:7) {
@@ -268,7 +361,11 @@ struct IslandSettings: View {
                 } else {
                     ForEach(AgentSource.allCases,id:\.self) { source in
                         if let note = island.snapshot.notes[source] {
-                            Text(source.rawValue + " · " + note).font(.callout).foregroundStyle(Color.settingsSecondary)
+                            HStack(spacing: 5) {
+                                AgentIcon(source: source, size: 20)
+                                Text(source.rawValue + " · " + note)
+                                    .font(.callout).foregroundStyle(Color.settingsSecondary)
+                            }
                         }
                     }
                     if !island.notice.isEmpty { Text(island.notice).font(.callout) }
@@ -283,7 +380,7 @@ struct IslandSettings: View {
                         }
                         SessionRows(rows: onlyActive ? island.active : island.snapshot.rows, open: island.open, copy: island.copyCommand)
                             .padding(6).fridayGroup()
-                        Text("点击项目返回 Codex，或单击复制按钮获取终端继续命令。等待状态取决于工具写入的事件。")
+                        Text("点带箭头的任务返回 Codex，或复制命令继续会话。等待状态取决于工具写入的事件。")
                             .font(.callout).foregroundStyle(Color.settingsSecondary).fixedSize(horizontal:false,vertical:true)
                     }
                 }
@@ -297,28 +394,26 @@ struct IslandSettings: View {
                     VStack(spacing:12) {
                         Button { previewOpen.toggle() } label: {
                             VStack(spacing: 0) {
-                                HStack(spacing: 0) {
-                                    IslandActivity(phase: sample).frame(width: 42)
-                                    Capsule().fill(.white.opacity(0.12)).frame(width: 106, height: 6)
-                                    Group {
-                                        if previewOpen { Image(systemName: "chevron.up") }
-                                        else if sample == .completed { Image(systemName: "checkmark") }
-                                        else { Text("1").fontWeight(.semibold) }
-                                    }.frame(width: 42)
-                                }.foregroundStyle(.white).frame(height: 34)
+                                IslandCap(sources: previewSources, phase: sample,
+                                          count: sample.active ? previewSources.count : 0,
+                                          gap: 106, pinned: previewOpen)
+                                    .frame(height: 34)
                                 if previewOpen {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "terminal.fill").foregroundStyle(Color.toolLink)
-                                        Text("WindowPeek").font(.headline)
-                                        Spacer()
-                                        Label(sample.rawValue, systemImage: sample.symbol).foregroundStyle(sample.tint)
+                                    VStack(spacing: 0) {
+                                        ForEach(previewSources, id: \.self) { source in
+                                            HStack(spacing: 10) {
+                                                SessionIdentity(source: source, project: "WindowPeek")
+                                                Spacer()
+                                                Label(sample.rawValue, systemImage: sample.symbol).foregroundStyle(sample.tint)
+                                            }
+                                            .padding(.horizontal, 12).frame(height: 52)
+                                        }
                                     }
-                                    .padding(.horizontal, 16).frame(height: 52)
                                     .background(Color.toolSurface, in: RoundedRectangle(cornerRadius: 15))
                                     .padding(.horizontal, 3).transition(.opacity)
                                 }
                             }
-                            .frame(width: previewOpen ? 322 : 190, height: previewOpen ? 90 : 34, alignment: .top)
+                            .frame(width: previewOpen ? 322 : 190, height: previewOpen ? 38 + 52 * CGFloat(previewSources.count) : 34, alignment: .top)
                             .background(.black, in: RoundedRectangle(cornerRadius: previewOpen ? 22 : 17))
                             .clipShape(RoundedRectangle(cornerRadius: previewOpen ? 22 : 17))
                             .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: previewOpen)

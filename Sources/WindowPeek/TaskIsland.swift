@@ -21,6 +21,10 @@ struct IslandGeometry: Equatable {
         }
     }
 
+    func contains(_ point: CGPoint, size: CGSize) -> Bool {
+        abs(point.x - center) <= size.width / 2 && point.y <= top && point.y >= top - size.height
+    }
+
     func rect(expanded: Bool, available: CGSize, count: Int = 4) -> CGRect {
         let width = min(available.width - 16,expanded ? max(386,gap + 96) : (gap > 0 ? gap + 86 : 150))
         let bodyHeight: CGFloat = count == 0 ? 202 : 96 + CGFloat(min(4, count)) * 57
@@ -57,7 +61,7 @@ private final class IslandPanel: NSPanel {
         }
     }
     @Published private(set) var snapshot = AgentSessions.Snapshot()
-    @Published private(set) var expanded = false
+    private(set) var expanded = false
     @Published private(set) var paused = false
     @Published private(set) var reading = false
     @Published var notice = ""
@@ -161,9 +165,9 @@ private final class IslandPanel: NSPanel {
     }
 
     private func receive(_ next: AgentSessions.Snapshot) {
-        let previous = Dictionary(snapshot.rows.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
-        reading = false
+        if reading { reading = false }
         if next != snapshot {
+            let previous = Dictionary(snapshot.rows.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
             snapshot = next
             if let recent, next.rows.contains(where: { $0.id == recent.id && $0.phase.active }) {
                 self.recent = nil
@@ -185,7 +189,10 @@ private final class IslandPanel: NSPanel {
                                      userInfo:[.announcement:"AI 任务需要确认",.priority:NSAccessibilityPriorityLevel.medium.rawValue])
             }
             announced = waiting
+        } else if panel?.isVisible == true {
+            return
         }
+        // 截图等操作会临时隐藏面板，恢复时即使会话没有改变也要重新显示。
         present()
     }
 
@@ -214,14 +221,20 @@ private final class IslandPanel: NSPanel {
         present()
     }
 
-    func pointer(_ inside: Bool) {
+    func pointer(_ inside: Bool, animating: Bool = false) {
+        guard self.inside != inside else { return }
         self.inside = inside
         if !inside { suppressHover = false }
         transition?.cancel()
         guard !suppressHover else { return }
         guard hover, !pinned, inside != expanded else { return }
+        // 掠过时不弹出，离开后留出容错时间，收起中重新进入则直接反转。
+        let delay = inside ? (animating ? 0 : 70) : 145
         transition = Task {
-            do { try await Task.sleep(for:.milliseconds(inside ? 150 : 300)) } catch { return }
+            if delay > 0 {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            }
+            guard !Task.isCancelled, self.inside == inside, hover, !pinned else { return }
             if inside && panel?.isVisible != true { return }
             expanded = inside
             present()
