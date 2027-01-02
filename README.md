@@ -1,12 +1,12 @@
 # 星期五 · WindowPeek
 
-星期五是一款 macOS 菜单栏工具。按住 Shift 拖动文件就能压缩图片、合并 PDF。开发时可以一起启动数据库和接口服务，开会时可以把录音收进屏幕顶部的灵动岛，散会后点文字回听原声。
+星期五是一款 macOS 菜单栏工具。按 <kbd>⌥ Tab</kbd> 切换窗口，按 <kbd>⌥ ⇧ A</kbd> 截图、标注和打码。按住 <kbd>Shift</kbd> 拖动文件，还能压缩图片或合并 PDF。
 
-它还支持切换窗口、恢复工作区、暂存文件、给截图打码、查看 Codex 和 Claude Code 的任务进度，以及在卸载应用前核对关联文件。
+开发时可以一键启动一组本地服务，在屏幕顶部查看 Codex 和 Claude Code 的任务进度。开会时可以录音转文字，结束后点选任意一句转写文本，回听对应的录音。
 
 **[下载最新版](https://github.com/xialijun0110-droid/WindowPeek/releases/latest)** · macOS 14 及以上 · 支持 Apple 芯片和 Intel
 
-[设置导航](#设置导航) · [文件处理轮盘](#文件处理轮盘) · [本地开发服务中心](#本地开发服务中心) · [录音转文字](#录音转文字) · [AI 任务灵动岛](#ai-任务灵动岛) · [应用深度卸载](#应用深度卸载) · [工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
+[打开星期五](#打开星期五) · [设置导航](#设置导航) · [文件处理轮盘](#文件处理轮盘) · [本地开发服务中心](#本地开发服务中心) · [录音转文字](#录音转文字) · [AI 任务灵动岛](#ai-任务灵动岛) · [应用深度卸载](#应用深度卸载) · [工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
 
 <details>
 <summary>安装、旧版升级与首次打开提示</summary>
@@ -46,11 +46,43 @@
 
 </details>
 
-> 界面中的会话、应用和文件均为示例。支持两种外观的截图会跟随系统切换，也可以点开原图对照。
+## 打开星期五
+
+首次启动时，星期五会打开设置窗口。关闭窗口后，应用仍在菜单栏运行。单击屏幕右上方的 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-icon-dark.png"><img src="docs/screenshots/status-icon.png" width="20" height="18" alt="星期五圆形 F 图标"></picture> **F 图标**，可以直接选工具，也可以点菜单底部的「设置…」。
+
+**找不到 F，或单击后没有弹出菜单？** 如果星期五已在运行，打开访达的「应用程序」，再次双击「星期五」即可调出设置窗口。也可以用聚焦搜索（Spotlight）找到「星期五」，按 <kbd>Return</kbd> 打开。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-menu-dark.png">
+    <img src="docs/screenshots/status-menu.png" width="223" alt="星期五菜单，设置入口在检查更新上方">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-ready-dark.png">
+    <img src="docs/screenshots/settings-ready.png" width="599" alt="通用设置显示系统权限已就绪，下方可设置登录启动与自动检查更新">
+  </picture>
+</p>
+
+<details>
+<summary>首次授权、菜单快捷键与深浅色原图</summary>
+
+在「设置 → 通用」按需开启权限。「屏幕录制」用于显示窗口缩略图和截图，「辅助功能」用于操作窗口和自动粘贴。两项都开启后，页面顶部会显示「系统权限已就绪」。
+
+菜单里的快捷键会随你的设置变化。剪贴板历史默认关闭，启用前菜单中会显示「设置剪贴板历史…」。
+
+| 页面 | 浅色 | 深色 |
+| --- | --- | --- |
+| 菜单栏 | [查看浅色](docs/screenshots/status-menu.png) | [查看深色](docs/screenshots/status-menu-dark.png) |
+| 权限待开启 | [查看浅色](docs/screenshots/general.png) | [查看深色](docs/screenshots/general-dark.png) |
+| 权限已就绪 | [查看浅色](docs/screenshots/settings-ready.png) | [查看深色](docs/screenshots/settings-ready-dark.png) |
+
+</details>
+
+> 截图使用示例数据。多数截图会跟随系统外观切换，也可以展开对应章节查看深浅色原图。
 
 ## 设置导航
 
-从菜单栏打开「设置」，在左侧选分类，在顶部切换工具。例如，想改拖动文件时的触发键，点「文件与剪贴板 → 文件处理轮盘」即可。切去其他分类再回来，会回到上次查看的工具。
+在左侧选分类，在顶部切换工具。比如要改文件处理轮盘的触发键，先选「文件与剪贴板」，再点「文件处理轮盘」。只要设置窗口还开着，切回这个分类时就会回到上次查看的工具。
 
 <p align="center">
   <picture>
@@ -67,7 +99,7 @@
 | 开发与 AI | 开发服务、AI 任务灵动岛 |
 | 系统与应用 | 系统监控、风扇与温度、应用深度卸载 |
 
-**找不到入口时，按 <kbd>⌘ F</kbd> 搜索。** 输入「文件」可查看相关工具，输入「Codex」可直达 AI 任务灵动岛。用 <kbd>↑</kbd> <kbd>↓</kbd> 选择，按 <kbd>Return</kbd> 打开，按 <kbd>Esc</kbd> 退出搜索。
+在设置窗口按 <kbd>⌘ F</kbd> 搜索。输入「端口」可找到系统监控，输入「Docker」可找到开发服务，输入「Codex」可找到 AI 任务灵动岛。用 <kbd>↑</kbd> <kbd>↓</kbd> 选择，按 <kbd>Return</kbd> 打开，按 <kbd>Esc</kbd> 退出搜索。
 
 <details>
 <summary>查看搜索、小窗口和各页深浅色截图</summary>
@@ -79,7 +111,7 @@
   </picture>
 </p>
 
-点左上角的侧栏按钮可以收起或展开分类。缩小窗口时，侧栏和表单会逐渐收紧，轮盘的触发键改用下拉菜单。窗口空闲时会提前准备常用页面，切回前台后继续。
+点左上角的侧栏按钮可以收起或展开分类。缩小窗口时，侧栏和表单会逐渐收紧，轮盘的触发键改用下拉菜单。
 
 <p align="center">
   <picture>
@@ -94,7 +126,9 @@
 | 搜索设置 | [查看浅色](docs/screenshots/settings-search.png) | [查看深色](docs/screenshots/settings-search-dark.png) |
 | 小窗口 | [查看浅色](docs/screenshots/settings-compact.png) | [查看深色](docs/screenshots/settings-compact-dark.png) |
 | 文件中转站 | [查看浅色](docs/screenshots/settings-transfer.png) | [查看深色](docs/screenshots/settings-transfer-dark.png) |
-| 通用 | [查看浅色](docs/screenshots/general.png) | [查看深色](docs/screenshots/general-dark.png) |
+| 截图贴图 | [查看浅色](docs/screenshots/settings-capture.png) | [查看深色](docs/screenshots/settings-capture-dark.png) |
+| 开发服务 | [查看浅色](docs/screenshots/settings-development.png) | [查看深色](docs/screenshots/settings-development-dark.png) |
+| 系统监控 | [查看浅色](docs/screenshots/settings-monitor.png) | [查看深色](docs/screenshots/settings-monitor-dark.png) |
 | 快捷键 | [查看浅色](docs/screenshots/shortcuts.png) | [查看深色](docs/screenshots/shortcuts-dark.png) |
 | 排除应用 | [查看浅色](docs/screenshots/exclusions.png) | [查看深色](docs/screenshots/exclusions-dark.png) |
 
@@ -164,12 +198,21 @@
   </picture>
 </p>
 
-在「设置 → 开发与 AI → 开发服务」添加本机启动项，或连接本机 Docker。将数据库、缓存和后端接口放进同一服务组，可以等上一项就绪后再启动下一项。已运行的服务会复用。停止服务组时，只停止由本组启动且没有其他组共用的服务。
+在「设置 → 开发与 AI → 开发服务」点「添加服务…」，填写名称和监听端口，选择工作目录和可执行文件。
 
-**外部进程只读。** 对可管理的服务执行启动、停止或重启前，星期五会请你确认。
+点「管理服务组…」可把数据库、缓存和后端接口放进同一组，等上一项就绪后再启动下一项。已运行的服务会复用。停止服务组时，只停止由本组启动且没有其他组共用的服务。
+
+星期五也会发现本机 Docker 容器。**外部进程只读。** 对可管理的服务执行启动、停止或重启前，星期五会请你确认。
 
 <details>
-<summary>查看服务日志、服务组和深浅色原图</summary>
+<summary>查看开发服务设置、服务日志、服务组和深浅色原图</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-development-dark.png">
+    <img src="docs/screenshots/settings-development.png" width="832" alt="开发与 AI 分类中的开发服务页，右侧可打开服务总览、添加服务和管理服务组">
+  </picture>
+</p>
 
 日志支持搜索、按级别筛选和暂停。向上翻阅时会暂时停止跟随新行。默认隐藏常见的认证头、密码和令牌，复制或导出前仍请核对内容。
 
@@ -340,6 +383,20 @@
 
 按 <kbd>⌥ ⇧ A</kbd>，点选窗口或拖动框选区域。文字识别、表格识别和长图拼接都在本机完成。
 
+<details>
+<summary>查看截图快捷键和贴图操作指南</summary>
+
+在「设置 → 截图与录音 → 截图贴图」修改快捷键。选择「管理贴图」可以查看移动、缩放、调节透明度和另存为 PNG 的方法。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-capture-dark.png">
+    <img src="docs/screenshots/settings-capture.png" width="832" alt="截图贴图设置中的开始截图按钮、快捷键和截图与标注操作指南">
+  </picture>
+</p>
+
+</details>
+
 ### 智能打码
 
 点「智能打码」，勾选要遮挡的手机号、邮箱等信息。可添加关键词，或用「手动补选」补上遗漏区域。分享前请在原图上逐项检查。
@@ -408,6 +465,20 @@
 [![剪贴板历史中选中了收藏的行程卡片，旁边是图片、文件和文字](docs/screenshots/clipboard-history.png)](docs/screenshots/clipboard-history.png)
 
 ## 菜单栏监控
+
+要在菜单栏查看网速或内存，打开「设置 → 系统与应用 → 系统监控」，开启「在菜单栏显示系统监控」。如果菜单栏空间有限，可将「显示内容」改为「仅网速」或「仅内存」。关闭常驻显示后，仍可按 <kbd>⌥ ⇧ M</kbd> 查看详情。
+
+<details>
+<summary>查看菜单栏预览和内存提醒设置</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-monitor-dark.png">
+    <img src="docs/screenshots/settings-monitor.png" width="832" alt="系统监控设置可预览网速和内存、修改全局快捷键及设置持续高占用提醒">
+  </picture>
+</p>
+
+</details>
 
 | 系统监控 | 风扇与温度 |
 | :---: | :---: |
