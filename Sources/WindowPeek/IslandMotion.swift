@@ -7,8 +7,11 @@ struct IslandPose: Equatable {
     var open: CGFloat
 
     var radius: CGFloat { 15 + 8 * open }
-    var opacity: CGFloat {
-        let t = min(1, max(0, (open - 0.42) / 0.58))
+    var opacity: CGFloat { opacity(recording:false) }
+    func opacity(recording:Bool) -> CGFloat {
+        // 录音区顶部是计时与控制，在轮廓打开后提前淡入，避免先露出大片黑色。
+        let threshold: CGFloat = recording ? 0.23 : 0.42
+        let t = min(1, max(0, (open - threshold) / (1-threshold)))
         return t * t * (3 - 2 * t)
     }
 
@@ -37,6 +40,7 @@ struct IslandPose: Equatable {
     private var tracking: NSTrackingArea?
     private var link: CADisplayLink?
     private var start = 0.0
+    private var animatingMask = false
     private var duration = 0.0
     private var from: IslandPose
     private var pose: IslandPose
@@ -98,6 +102,15 @@ struct IslandPose: Equatable {
     }
 
     func stop() {
+        if animatingMask {
+            // 快速反向从正在显示的轮廓继续，不跳到上一次回调保存的位置。
+            if let visible = clip.presentation() {
+                let open = min(1,max(0,(visible.cornerRadius-15)/8))
+                pose = IslandPose(size:visible.bounds.size,open:open)
+            }
+            clip.removeAnimation(forKey:"recordingMorph")
+            animatingMask = false
+        }
         link?.invalidate()
         link = nil
         if window?.ignoresMouseEvents == true { window?.ignoresMouseEvents = false }
@@ -106,7 +119,7 @@ struct IslandPose: Equatable {
     func move(on screen: NSScreen, expanded: Bool, count: Int, hide: Bool) {
         guard let window else { return }
         let layout = island.geometry
-        let target = layout.rect(expanded: expanded, available: screen.frame.size, count: count)
+        let target = layout.rect(expanded: expanded, available: screen.frame.size, count: count, recording: island.recording)
         let next = IslandPose(size: target.size, open: expanded ? 1 : 0)
         hideAtEnd = hide
         let relocate = layout != anchor || screen.backingScaleFactor != scale
@@ -114,7 +127,7 @@ struct IslandPose: Equatable {
         scale = screen.backingScaleFactor
         if !window.isVisible || relocate {
             stop()
-            pose = IslandPose(size: layout.rect(expanded: false, available: screen.frame.size).size, open: 0)
+            pose = IslandPose(size: layout.rect(expanded: false, available: screen.frame.size, recording: island.recording).size, open: 0)
         } else if next == goal && (link != nil || next == pose) {
             if hide && link == nil { orderOut() }
             return
@@ -134,6 +147,30 @@ struct IslandPose: Equatable {
         let distance = abs(from.open - goal.open)
         duration = distance == 0 ? 0.19 : (expanded ? 0.245 : 0.195) * max(0.42, distance)
         start = 0
+        if island.recording {
+            // 和 IslandPose.towards 相同的 smoothstep 曲线，主线程忙于转写时合成器仍能推进轮廓。
+            let bounds = CABasicAnimation(keyPath:"bounds")
+            bounds.fromValue = NSValue(rect:CGRect(origin:.zero,size:from.size))
+            bounds.toValue = NSValue(rect:CGRect(origin:.zero,size:goal.size))
+            let radius = CABasicAnimation(keyPath:"cornerRadius")
+            radius.fromValue = from.radius
+            radius.toValue = goal.radius
+            bounds.duration = duration
+            radius.duration = duration
+            let animation = CAAnimationGroup()
+            animation.animations = [bounds,radius]
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(controlPoints:1/3,0,2/3,1)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            clip.bounds = CGRect(origin:.zero,size:goal.size)
+            clip.cornerRadius = goal.radius
+            start = CACurrentMediaTime()
+            animation.beginTime = clip.convertTime(start,from:nil)
+            clip.add(animation,forKey:"recordingMorph")
+            animatingMask = true
+            CATransaction.commit()
+        }
         let driver = screen.displayLink(target: self, selector: #selector(step(_:)))
         let rate = Float(screen.maximumFramesPerSecond)
         if rate > 60 {
@@ -199,9 +236,11 @@ struct IslandPose: Equatable {
     private func apply() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        clip.bounds = CGRect(origin: .zero, size: pose.size)
-        clip.cornerRadius = pose.radius
-        let opacity = pose.opacity
+        if !animatingMask {
+            clip.bounds = CGRect(origin: .zero, size: pose.size)
+            clip.cornerRadius = pose.radius
+        }
+        let opacity = pose.opacity(recording:island.recording)
         let origin = CGPoint(x: pixel((bounds.width - bodyHost.frame.width) / 2),
                              y: anchor.height + pixel((1 - opacity) * 7))
         if bodyHost.frame.origin != origin { bodyHost.setFrameOrigin(origin) }

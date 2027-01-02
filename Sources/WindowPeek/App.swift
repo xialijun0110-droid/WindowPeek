@@ -74,6 +74,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.pins.hide()
             self?.shelf?.dismiss()
             TransferStation.shared.suspended = true
+            FileWheel.shared.dismiss()
             WorkspaceStore.shared.dismiss()
             self?.history.suspend(true)
             TaskIsland.shared.suspend(true)
@@ -114,10 +115,13 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(browse, #selector(showFromMenu), "macwindow.on.rectangle")
         add(spacesItem, #selector(showSpaces), "rectangle.3.group")
         add(transferItem, #selector(showTransfer), "tray.full")
+        add(NSMenuItem(title: "文件处理轮盘…", action: nil, keyEquivalent: ""), #selector(openWheel), "circle.grid.2x2")
+        add(NSMenuItem(title: "录音转文字…", action: nil, keyEquivalent: ""), #selector(openAudio), "waveform")
         add(capture, #selector(takeScreenshot), "viewfinder")
         add(pin, #selector(pastePin), "doc.on.clipboard")
         add(historyItem, #selector(showHistory), "clock.arrow.circlepath")
         add(memoryItem, #selector(showMemory), "waveform.path.ecg")
+        add(NSMenuItem(title: "本地开发服务中心", action: nil, keyEquivalent: ""), #selector(openServices), "server.rack")
         add(togglePins, #selector(toggleAllPins), "eye")
         add(closePins, #selector(closeAllPins), "xmark.rectangle")
         updatePinMenu()
@@ -176,6 +180,8 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.toast?.orderOut(nil)
             return true
         }
+        FileWheel.shared.start { [weak self] in self?.notify($0) }
+        VoiceStudio.shared.settings = { [weak self] in self?.settings.showVoice() }
         TransferStation.shared.start()
         TransferStation.shared.settings = { [weak self] in self?.settings.showTransfer() }
         TransferStation.shared.changed = { [weak self] in
@@ -203,7 +209,7 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let action = HotKeyAction.allCases.first(where: { shouldRegister($0) && !hotKey.isRegistered($0) }) {
             settings.show(shortcutError: "\(title(action))快捷键已被占用，请重新录入。", action: action)
         } else if AppBrand.trial || !UserDefaults.standard.bool(forKey: "welcomed") {
-            if AppBrand.trial { settings.showIsland() } else { settings.show() }
+            if AppBrand.trial { settings.showWheel() } else { settings.show() }
             UserDefaults.standard.set(true, forKey: "welcomed")
         }
     }
@@ -337,6 +343,12 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if alert.runModal() == .alertSecondButtonReturn { pins.closeAll() }
     }
 
+    @objc private func openWheel() { settings.showWheel() }
+    @objc private func openAudio() { memory.close(); VoiceStudio.shared.show() }
+    @objc private func openServices() {
+        DispatchQueue.main.async { [weak self] in self?.memory.show(services: true) }
+    }
+
     @objc private func showIsland() {
         TaskIsland.shared.reveal()
     }
@@ -410,6 +422,10 @@ final class WindowPeek: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettings()
         return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        VoiceStudio.shared.prepareQuit()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

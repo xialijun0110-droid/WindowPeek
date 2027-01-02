@@ -103,6 +103,9 @@ private enum SettingsPage: String, CaseIterable {
     case snipping = "截图贴图"
     case history = "剪贴板"
     case transfer = "文件中转站"
+    case wheel = "文件处理轮盘"
+    case voice = "录音转文字"
+    case development = "开发服务"
     case thermal = "风扇与温度"
     case memory = "系统监控"
     case uninstall = "应用深度卸载"
@@ -121,6 +124,9 @@ private enum SettingsPage: String, CaseIterable {
         case .history: "doc.on.clipboard"
         case .transfer: "tray.full"
         case .spaces: "rectangle.3.group"
+        case .wheel: "circle.grid.2x2"
+        case .voice: "waveform"
+        case .development: "server.rack"
         case .thermal: "fanblades.fill"
         case .memory: "waveform.path.ecg"
         case .uninstall: "trash"
@@ -184,6 +190,8 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
+    func showWheel() { select(.wheel); show() }
+    func showVoice() { select(.voice); show() }
     func showTransfer() { select(.transfer); show() }
     func showSpaces() { select(.spaces); show() }
     func showUninstall() { select(.uninstall); show() }
@@ -401,7 +409,7 @@ private struct SettingsView: View {
         selection = controller.selection
     }
 
-    private var toolPage: Bool { [.spaces, .transfer, .uninstall, .island].contains(selection.page) }
+    private var toolPage: Bool { [.spaces, .transfer, .wheel, .voice, .development, .uninstall, .island].contains(selection.page) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -441,13 +449,13 @@ private struct SettingsView: View {
                     }
                 }
             }
-            .padding(.leading, dark ? 3 : 6).padding(.top, 40).padding(.bottom, dark ? 8 : 14)
+            .padding(.leading, dark ? 3 : 6).padding(.top, 36).padding(.bottom, dark ? 4 : 8)
             VStack(spacing: 3) {
                 navigation(.general, .gray)
                 navigation(.shortcuts, .indigo)
             }
             Text("工具").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.settingsSecondary)
-                .padding(.leading, 9).frame(height: dark ? 23 : 34, alignment: .bottom)
+                .padding(.leading, 9).frame(height: 23, alignment: .bottom)
                 .padding(.bottom, dark ? 0.5 : 5)
             VStack(spacing: 3) {
                 navigation(.windows, .blue)
@@ -455,8 +463,11 @@ private struct SettingsView: View {
                 navigation(.snipping, .teal)
                 navigation(.history, .purple)
                 navigation(.transfer, .orange)
+                navigation(.wheel, .blue)
+                navigation(.voice, .red)
                 navigation(.thermal, .cyan)
                 navigation(.memory, .green)
+                navigation(.development, .indigo)
                 navigation(.island, .indigo)
                 navigation(.uninstall, .red)
                 navigation(.excluded, .orange)
@@ -492,7 +503,7 @@ private struct SettingsView: View {
                 Spacer()
             }
             .padding(.horizontal, 9)
-            .frame(height: 33)
+            .frame(height: 29)
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: dark && !toolPage ? 14 : 9, style: .continuous)
@@ -679,6 +690,9 @@ private struct SettingsDetail: View {
             }
         case .transfer:
             TransferSettings(keys: shortcutRow(.transfer, original: .defaultTransfer, compact: true))
+        case .wheel: WheelSettings()
+        case .voice: VoiceSettings()
+        case .development: DeveloperSettings()
         case .spaces: WorkspaceSettings()
         case .uninstall: EmptyView()
         case .island: IslandSettings(island: .shared)
@@ -702,7 +716,7 @@ private struct SettingsDetail: View {
 
     private var iconStyle: SettingsIconStyle {
         switch active {
-        case .windows, .snipping, .transfer, .spaces, .island, .uninstall, .about, .excluded: .plain
+        case .windows, .snipping, .transfer, .wheel, .voice, .development, .spaces, .island, .uninstall, .about, .excluded: .plain
         case .thermal: .tinted
         default: .tile
         }

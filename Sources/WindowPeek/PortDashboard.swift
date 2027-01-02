@@ -58,6 +58,11 @@ import SwiftUI
 struct PortDashboard: View {
     @ObservedObject var monitor: MemoryMonitor
     @ObservedObject var model: PortModel
+    init(monitor: MemoryMonitor, model: PortModel, initialQuery: String = "") {
+        self.monitor = monitor
+        self.model = model
+        _query = State(initialValue: initialQuery)
+    }
     @PanelState private var query = ""
     @PanelState private var filter = "全部"
     @PanelState private var alias = ""

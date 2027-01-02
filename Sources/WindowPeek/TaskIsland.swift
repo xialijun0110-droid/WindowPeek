@@ -25,9 +25,9 @@ struct IslandGeometry: Equatable {
         abs(point.x - center) <= size.width / 2 && point.y <= top && point.y >= top - size.height
     }
 
-    func rect(expanded: Bool, available: CGSize, count: Int = 4) -> CGRect {
-        let width = min(available.width - 16,expanded ? max(386,gap + 96) : (gap > 0 ? gap + 86 : 150))
-        let bodyHeight: CGFloat = count == 0 ? 202 : 96 + CGFloat(min(4, count)) * 57
+    func rect(expanded: Bool, available: CGSize, count: Int = 4, recording: Bool = false) -> CGRect {
+        let width = min(available.width - 16,expanded ? max(386,gap + 96) : (recording && gap > 0 ? gap + 130 : (gap > 0 ? gap + 86 : 150)))
+        let bodyHeight: CGFloat = recording ? (count > 0 ? 300 + CGFloat(min(count,3)-1)*57 : 224) : (count == 0 ? 202 : 96 + CGFloat(min(4, count)) * 57)
         let h = expanded ? min(available.height - 12, height + bodyHeight) : height
         return CGRect(x:floor(center - width/2),y:top-h,width:width,height:h)
     }
@@ -81,6 +81,12 @@ private final class IslandPanel: NSPanel {
     private var suppressHover = false
     private var announced = Set<String>()
     private var ready = false
+    @Published private(set) var recording = false
+    func recordingChanged(_ active:Bool) {
+        recording = active
+        if !active { collapse() } else { present() }
+    }
+    private var available: Bool { !suspended && (recording || (enabled && !paused && !sources.isEmpty)) }
 
     var headline: AgentSession? { active.first(where: { $0.phase == .waiting }) ?? recent ?? active.first ?? snapshot.rows.first }
     var active: [AgentSession] { snapshot.rows.filter { $0.phase.active } }
@@ -107,6 +113,14 @@ private final class IslandPanel: NSPanel {
         pinned = false
         expanded = false
         hideImmediately()
+        if recording {
+            transition = Task {
+                while captureActive?() == true {
+                    do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+                }
+                if !Task.isCancelled { present() }
+            }
+        }
     }
 
     private func hideImmediately() {
@@ -141,6 +155,7 @@ private final class IslandPanel: NSPanel {
         messageTimer?.cancel()
         recent = nil
         hideImmediately()
+        if recording { present() }
         guard enabled && !suspended && !paused && !sources.isEmpty else { return }
         let sources = sources
         reading = true
@@ -199,7 +214,7 @@ private final class IslandPanel: NSPanel {
     @objc private func screenChanged() { present() }
 
     func reveal() {
-        guard enabled, !paused, !suspended, !sources.isEmpty else { settings?(); return }
+        guard available else { settings?(); return }
         transition?.cancel()
         expanded = true
         pinned = true
@@ -242,17 +257,17 @@ private final class IslandPanel: NSPanel {
     }
 
     private func present() {
-        guard enabled, !paused, !suspended, !sources.isEmpty, captureActive?() != true,
+        guard available, captureActive?() != true,
               let screen = NSScreen.screens.first(where:{ $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else {
             hideImmediately()
             return
         }
-        let hide = !expanded && active.isEmpty && recent == nil
+        let hide = !recording && !expanded && active.isEmpty && recent == nil
         guard !hide || panel?.isVisible == true else { return }
         let layout = IslandGeometry(frame:screen.frame,safeTop:screen.safeAreaInsets.top,
                                     left:screen.auxiliaryTopLeftArea,right:screen.auxiliaryTopRightArea)
         if geometry != layout { geometry = layout }
-        let rect = layout.rect(expanded:false,available:screen.frame.size)
+        let rect = layout.rect(expanded:false,available:screen.frame.size,recording:recording)
         let window: IslandPanel
         if let panel { window = panel }
         else {
@@ -268,7 +283,7 @@ private final class IslandPanel: NSPanel {
             window.contentView = IslandFrame(island: self, compact: rect)
             panel = window
         }
-        (window.contentView as? IslandFrame)?.move(on: screen, expanded: expanded, count: snapshot.rows.count, hide: hide)
+        (window.contentView as? IslandFrame)?.move(on: screen, expanded: expanded, count: recording ? active.count : snapshot.rows.count, hide: hide)
         if !hide && !window.isVisible { window.orderFrontRegardless() }
     }
 

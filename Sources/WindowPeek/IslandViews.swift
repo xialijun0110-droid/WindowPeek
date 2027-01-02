@@ -64,11 +64,15 @@ struct IslandHeader: View {
         Button {
             if island.pinned { island.collapse() } else { island.reveal() }
         } label: {
-            IslandCap(sources: sources, phase: headline?.phase, count: active.count,
-                      gap: island.geometry.gap, pinned: island.pinned)
+            if island.recording {
+                RecordingCap(studio:.shared,meter:VoiceStudio.shared.meter,gap:island.geometry.gap)
+            } else {
+                IslandCap(sources: sources, phase: headline?.phase, count: active.count,
+                          gap: island.geometry.gap, pinned: island.pinned)
+            }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("AI 任务，\(names)，\(active.count) 个活跃，\(headline?.phase.rawValue ?? "无任务")，\(island.pinned ? "收起" : "固定展开")")
+        .accessibilityLabel(island.recording ? "录音控制，展开或收起" : "AI 任务，\(names)，\(active.count) 个活跃，\(headline?.phase.rawValue ?? "无任务")，\(island.pinned ? "收起" : "固定展开")")
     }
 }
 
@@ -120,9 +124,13 @@ private struct IslandCap: View {
 struct IslandBody: View {
     @ObservedObject var island: TaskIsland
     var body: some View {
-        IslandContents(rows: island.snapshot.rows, notice: island.notice, action: island.open,
+        if island.recording {
+            RecordingIsland(island:island,studio:.shared)
+        } else {
+            IslandContents(rows: island.snapshot.rows, notice: island.notice, action: island.open,
                        settings: { island.collapse(); island.settings?() }, pause: island.pause,
                        pinned: island.pinned, pin: island.togglePin, close: island.collapse, copy: island.copyCommand)
+        }
     }
 }
 

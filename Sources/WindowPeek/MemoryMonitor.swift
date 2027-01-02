@@ -270,14 +270,14 @@ final class MemoryMonitor: NSObject, ObservableObject, NSPopoverDelegate {
         if popover.isShown { close() } else { show() }
     }
 
-    func show(pid: Int32? = nil) {
+    func show(pid: Int32? = nil, services: Bool = false) {
         guard running, !suspended, !popover.isShown, canPresent?() ?? true,
               let button = menuButton ?? anchor else { return }
         presenting = true
         schedule()
         let area = button.window?.screen?.visibleFrame.size ?? NSSize(width: 768, height: 640)
         let size = NSSize(width: min(438, area.width - 24), height: min(688, area.height - 38))
-        let view = MemoryDashboard(monitor: self, target: pid)
+        let view = MemoryDashboard(monitor: self, target: pid, services: services)
             .frame(width: size.width, height: size.height)
         popover.contentViewController = NSHostingController(rootView: view)
         popover.contentSize = size

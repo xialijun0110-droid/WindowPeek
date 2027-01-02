@@ -17,8 +17,13 @@ struct Shortcut: Equatable, Codable {
     let keyCode: UInt16
     let modifiers: NSEvent.ModifierFlags
 
+    #if FRIDAY_TRIAL
+    static let defaultTransfer = Shortcut(keyCode: UInt16(kVK_ANSI_6), modifiers: [.control, .option])!
+    static let defaultSpaces = Shortcut(keyCode: UInt16(kVK_ANSI_7), modifiers: [.control, .option])!
+    #else
     static let defaultTransfer = Shortcut(keyCode: UInt16(kVK_ANSI_T), modifiers: [.control, .option])!
     static let defaultSpaces = Shortcut(keyCode: UInt16(kVK_ANSI_W), modifiers: [.control, .option])!
+    #endif
     #if FRIDAY_TRIAL
     static let optionTab = Shortcut(keyCode: UInt16(kVK_ANSI_1), modifiers: [.control, .option])!
     static let defaultSnip = Shortcut(keyCode: UInt16(kVK_ANSI_2), modifiers: [.control, .option])!

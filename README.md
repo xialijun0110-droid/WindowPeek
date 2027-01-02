@@ -1,10 +1,12 @@
 # 星期五 · WindowPeek
 
-星期五是一款 macOS 菜单栏工具。用它切换窗口、恢复桌面布局，把散落的文件一次拖走，或给截图打码、提取表格。你还可以在屏幕顶部查看 Codex 和 Claude Code 正在处理的项目，卸载应用前核对关联文件，或从菜单栏查看网速、内存、温度和本机端口。
+星期五是一款 macOS 菜单栏工具。按住 Shift 拖动文件就能压缩图片、合并 PDF。开发时可以一起启动数据库和接口服务，开会时可以把录音收进屏幕顶部的灵动岛，散会后点文字回听原声。
+
+它还支持切换窗口、恢复工作区、暂存文件、给截图打码、查看 Codex 和 Claude Code 的任务进度，以及在卸载应用前核对关联文件。
 
 **[下载最新版](https://github.com/xialijun0110-droid/WindowPeek/releases/latest)** · macOS 14 及以上 · 支持 Apple 芯片和 Intel
 
-[AI 任务灵动岛](#ai-任务灵动岛) · [应用深度卸载](#应用深度卸载) · [工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
+[文件处理轮盘](#文件处理轮盘) · [本地开发服务中心](#本地开发服务中心) · [录音转文字](#录音转文字) · [AI 任务灵动岛](#ai-任务灵动岛) · [应用深度卸载](#应用深度卸载) · [工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
 
 <details>
 <summary>安装、旧版升级与首次打开提示</summary>
@@ -45,6 +47,158 @@
 </details>
 
 > 下方新版界面使用示例数据，图片会根据系统的深浅色偏好切换。
+
+## 文件处理轮盘
+
+在访达中按住 <kbd>⇧ Shift</kbd> 拖动文件，移到想用的操作上松开。拖回圆心或移出外圈即可取消。轮盘会根据文件类型切换操作，靠近屏幕边缘时会避开边界。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-wheel-dark.png">
+    <img src="docs/screenshots/file-wheel.png" width="408" alt="拖动图片时，文件处理轮盘选中图片压缩">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-wheel-pdf-dark.png">
+    <img src="docs/screenshots/file-wheel-pdf.png" width="408" alt="拖入两份 PDF，轮盘选中合并 PDF">
+  </picture>
+</p>
+
+- **发一张小图**　选「图片压缩」，拖动质量滑块预览效果。松手后可查看预计大小，再选保存位置。默认保留原件。
+- **合并几份 PDF**　同时拖入文件，选「合并 PDF」，核对顺序后再保存。也可以拆分文档、提取页面或转成图片。
+- **整理文件**　文件夹可直接复制路径、压缩归档或加入中转站。拖入单个音视频文件，还可以进入「录音转文字」。
+
+<details>
+<summary>查看压缩预览、轮盘设置和深浅色原图</summary>
+
+在「设置 → 文件处理轮盘」中可更改触发键、轮盘大小和默认保存位置。按文件类型拖动右侧手柄，常用动作就能放在顺手的方向。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-compression-dark.png">
+    <img src="docs/screenshots/file-compression.png" width="476" alt="对比图片压缩前后的大小，调整输出格式、质量和保存位置">
+  </picture>
+</p>
+
+点「试用轮盘…」选择文件，用方向键切换操作，回车确认，<kbd>Esc</kbd> 取消。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/file-wheel-settings-dark.png">
+    <img src="docs/screenshots/file-wheel-settings.png" width="832" alt="文件处理轮盘设置，可按文件类型拖动八个动作排序">
+  </picture>
+</p>
+
+| 界面 | 浅色 | 深色 |
+| --- | --- | --- |
+| 图片轮盘 | [查看浅色](docs/screenshots/file-wheel.png) | [查看深色](docs/screenshots/file-wheel-dark.png) |
+| PDF 轮盘 | [查看浅色](docs/screenshots/file-wheel-pdf.png) | [查看深色](docs/screenshots/file-wheel-pdf-dark.png) |
+| 图片压缩 | [查看浅色](docs/screenshots/file-compression.png) | [查看深色](docs/screenshots/file-compression-dark.png) |
+| 轮盘设置 | [查看浅色](docs/screenshots/file-wheel-settings.png) | [查看深色](docs/screenshots/file-wheel-settings-dark.png) |
+
+</details>
+
+## 本地开发服务中心
+
+从菜单栏打开「本地开发服务中心」，或按 <kbd>⌥ ⇧ M</kbd> 切到「开发服务」。按名称、容器或端口搜索，点进服务就能复制连接地址、查看端口映射和最近一分钟的 CPU、内存变化。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dev-services-dark.png">
+    <img src="docs/screenshots/dev-services.png" width="438" alt="开发服务列表展示常用服务、服务组、端口及运行状态">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dev-detail-dark.png">
+    <img src="docs/screenshots/dev-detail.png" width="438" alt="Redis 详情显示本机地址、容器端口映射和最近一分钟的资源占用">
+  </picture>
+</p>
+
+在「设置 → 开发服务」添加本机启动项，或连接本机 Docker。将数据库、缓存和后端接口放进同一服务组，可以等上一项就绪后再启动下一项。已运行的服务会复用。停止服务组时，只停止由本组启动且没有其他组共用的服务。
+
+**外部进程只读。** 对可管理的服务执行启动、停止或重启前，星期五会请你确认。
+
+<details>
+<summary>查看服务日志、服务组和深浅色原图</summary>
+
+日志支持搜索、按级别筛选和暂停。向上翻阅时会暂时停止跟随新行。默认隐藏常见的认证头、密码和令牌，复制或导出前仍请核对内容。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dev-logs-dark.png">
+    <img src="docs/screenshots/dev-logs.png" width="940" alt="按级别筛选 Redis 日志，警告单独高亮并启用敏感信息遮盖">
+  </picture>
+</p>
+
+在「管理服务组」中拖动服务调整启动顺序，设置某一项启动失败时的处理方式。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dev-groups-dark.png">
+    <img src="docs/screenshots/dev-groups.png" width="872" alt="后端开发服务组按顺序列出数据库、缓存、对象存储和接口服务">
+  </picture>
+</p>
+
+| 界面 | 浅色 | 深色 |
+| --- | --- | --- |
+| 服务列表 | [查看浅色](docs/screenshots/dev-services.png) | [查看深色](docs/screenshots/dev-services-dark.png) |
+| 服务详情 | [查看浅色](docs/screenshots/dev-detail.png) | [查看深色](docs/screenshots/dev-detail-dark.png) |
+| 服务日志 | [查看浅色](docs/screenshots/dev-logs.png) | [查看深色](docs/screenshots/dev-logs-dark.png) |
+| 服务组 | [查看浅色](docs/screenshots/dev-groups.png) | [查看深色](docs/screenshots/dev-groups-dark.png) |
+
+</details>
+
+## 录音转文字
+
+从菜单栏打开「录音转文字」，选择麦克风、系统声音，或拖入一个本机音视频文件。录制系统声音时可以同时录入麦克风。首次录制时，按所选来源授予麦克风或屏幕与系统音频录制权限。
+
+**本地转写需要 macOS 26 或以上版本，以及设备和语言支持的 Apple 语音模型。** 首次使用可能需要下载语言资源。模型暂不可用时，仍可保存录音、回听，之后再转写。录音和文字保存在本机。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/voice-transcript-dark.png">
+    <img src="docs/screenshots/voice-transcript.png" width="920" alt="按发言人和时间回看原文，点击波形或时间戳回听对应片段">
+  </picture>
+</p>
+
+点击时间戳或波形跳到原声，按空格播放或暂停。可逐段校对文字、手动填写发言人，按颜色区分不同的人。「会议摘要」优先摘取已标记的原句，「待办事项」按关键词筛选。可将当前内容或完整转写导出为 TXT、Markdown 或 SRT 字幕。
+
+<details>
+<summary>查看录音入口、实时转写、灵动岛和深浅色原图</summary>
+
+在新建页面选择录音设备、识别语言和本地模型。已有录音可按标题或转写内容查找。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/voice-home-dark.png">
+    <img src="docs/screenshots/voice-home.png" width="920" alt="从麦克风、系统声音或音视频文件新建转写，选择本机模型和语言">
+  </picture>
+</p>
+
+录音时点「标记」记下当前时间。即使这段没有识别出文字，仍可通过标记回听。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/voice-live-dark.png">
+    <img src="docs/screenshots/voice-live.png" width="920" alt="产品需求评审录音中，波形、时间标记和实时文字同步显示">
+  </picture>
+</p>
+
+点「收起到灵动岛」，把指针移到屏幕顶部即可暂停、标记或结束录音。开启 AI 任务监控后，还能在同一面板查看智能体进度。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/voice-island-dark.png">
+    <img src="docs/screenshots/voice-island.png" width="386" alt="录音灵动岛提供暂停、标记和结束录音操作，下方同时显示 Codex 任务">
+  </picture>
+</p>
+
+| 界面 | 浅色 | 深色 |
+| --- | --- | --- |
+| 新建录音 | [查看浅色](docs/screenshots/voice-home.png) | [查看深色](docs/screenshots/voice-home-dark.png) |
+| 录音中 | [查看浅色](docs/screenshots/voice-live.png) | [查看深色](docs/screenshots/voice-live-dark.png) |
+| 转写回放 | [查看浅色](docs/screenshots/voice-transcript.png) | [查看深色](docs/screenshots/voice-transcript-dark.png) |
+| 录音灵动岛 | [查看浅色](docs/screenshots/voice-island.png) | [查看深色](docs/screenshots/voice-island-dark.png) |
+
+</details>
 
 ## AI 任务灵动岛
 
@@ -226,10 +380,11 @@
 | 窗口总览 | <kbd>⌥ Tab</kbd> |
 | 一键工作区 | <kbd>⌃ ⌥ W</kbd> |
 | 文件中转站 | <kbd>⌃ ⌥ T</kbd> |
+| 文件处理轮盘 | 按住 <kbd>⇧ Shift</kbd> 拖动文件 |
 | 截图 | <kbd>⌥ ⇧ A</kbd> |
 | 悬浮贴图 | <kbd>⌥ ⇧ V</kbd> |
 | 剪贴板历史 | <kbd>⌘ ⇧ V</kbd> |
-| 系统监控与端口管理 | <kbd>⌥ ⇧ M</kbd> |
+| 系统监控、端口管理与开发服务 | <kbd>⌥ ⇧ M</kbd> |
 
 `⌃` Control　`⌥` Option　`⇧` Shift　`⌘` Command
 

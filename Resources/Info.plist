@@ -15,7 +15,10 @@
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>© 2026 XIA (xialijun0110-droid) · 仅限非商业用途</string>
-  <key>NSScreenCaptureUsageDescription</key><string>用于你主动发起的截图和窗口预览。预览仅在本机内存短暂保留，可在「窗口管理」中关闭提前加载。</string>
+  <key>NSMicrophoneUsageDescription</key><string>仅在你开始录音并选择麦克风后采集声音，录音和转写保存在本机。</string>
+  <key>NSAudioCaptureUsageDescription</key><string>仅在你开启系统声音录制时采集 Mac 播放的音频。</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>在本机将你选择的音频转写成文字。</string>
+  <key>NSScreenCaptureUsageDescription</key><string>用于你主动发起的截图、窗口预览和系统声音录制。预览仅在本机内存短暂保留，可在「窗口管理」中关闭提前加载。</string>
   <key>NSAccessibilityUsageDescription</key><string>用于切换、还原或关闭你指定的窗口，确认应用是否只剩一个窗口，以及在你选取剪贴板历史后粘贴到原应用。</string>
   <key>SUFeedURL</key><string>https://github.com/xialijun0110-droid/WindowPeek/releases/latest/download/appcast.xml</string>
   <key>SUPublicEDKey</key><string>bUxccEp89is4KXBvR2bMtHswUTPRylYIRj5aCBKR43M=</string>

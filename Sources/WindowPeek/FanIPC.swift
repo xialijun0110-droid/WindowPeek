@@ -12,7 +12,7 @@ import CryptoKit
 
 enum FanIPC {
     #if FRIDAY_TRIAL
-    static let app = "io.github.xialijun0110-droid.WindowPeek.Trial240"
+    static let app = Bundle.main.bundleIdentifier ?? "io.github.xialijun0110-droid.WindowPeek.Trial260"
     #else
     static let app = "io.github.xialijun0110-droid.WindowPeek"
     #endif
