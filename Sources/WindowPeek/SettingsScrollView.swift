@@ -6,11 +6,13 @@ class SettingsWindow: NSWindow {
     private weak var scrolling: NSScrollView?
     private var motion = WheelMotion()
     private var wheelLink: CADisplayLink?
-    private var lastInput = CACurrentMediaTime()
+    private var lastInput: CFTimeInterval = 0
 
     // 滚轮惯性、鼠标按压以及开关回弹期间，主线程优先处理正在操作的页面。
-    var canPreparePage: Bool {
-        wheelLink == nil && NSEvent.pressedMouseButtons == 0 && CACurrentMediaTime() - lastInput > 0.25
+    func canPreparePage(priority: Bool) -> Bool {
+        guard wheelLink == nil, NSEvent.pressedMouseButtons == 0 else { return false }
+        // 连点时只准备高频页和悬停目标，其他页等待操作停下来。
+        return CACurrentMediaTime() - lastInput > (priority ? 0.10 : 0.36)
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -83,13 +85,42 @@ class SettingsWindow: NSWindow {
     }
 }
 
-enum SettingsLayout {
-    static let sideInset: CGFloat = 25
+// 侧栏、页头、表单共用窗口尺寸，避免页头高度变化反过来触发正文切换。
+struct SettingsLayout: Equatable {
+    static let sideInset: CGFloat = 24
     static let topInset: CGFloat = 6
     static let bottomInset: CGFloat = 13
+    // 以两个原型的尺寸为端点。中间尺寸按比例分配空间，避免临界高度整页换挡。
+    let expansion: CGFloat
+    let inset: CGFloat
+    let searchWidth: CGFloat
+
+    init(size: CGSize) {
+        expansion = min(1, max(0, (size.height - 496) / (618 - 496)))
+        let horizontal = min(1, max(0, (size.width - 682) / (832 - 682)))
+        inset = 18 + (Self.sideInset - 18) * horizontal
+        searchWidth = 154 + 22 * horizontal
+    }
+
+    func scaled(_ small: CGFloat, _ regular: CGFloat) -> CGFloat {
+        small + (regular - small) * expansion
+    }
+
+    var usesTriggerMenu: Bool { expansion < 0.5 }
+    var headerHeight: CGFloat { scaled(49, 55) }
+    var tabsHeight: CGFloat { scaled(28, 30) }
+    var tabsInset: CGFloat { scaled(12, 18) }
+    func topHeight(grouped: Bool) -> CGFloat {
+        headerHeight + (grouped ? tabsHeight + tabsInset : 0)
+    }
+
+    static func sidebarWidth(for width: CGFloat) -> CGFloat {
+        min(173, max(155, 155 + (width - 682) * 0.12))
+    }
 }
 
 struct SettingsScrollView<Content: View>: View {
+    let inset: CGFloat
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -97,8 +128,8 @@ struct SettingsScrollView<Content: View>: View {
         GeometryReader { viewport in
             ScrollView {
                 content()
-                    .frame(width: max(0, viewport.size.width - 2 * SettingsLayout.sideInset))
-                    .padding(.leading, SettingsLayout.sideInset)
+                    .frame(width: max(0, viewport.size.width - 2 * inset))
+                    .padding(.leading, inset)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(ScrollAnchor().frame(width: 0, height: 0))
             }

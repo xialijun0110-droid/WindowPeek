@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 extension Color {
@@ -20,6 +21,10 @@ extension Color {
     static let toolActive = panel(0x006CE5, 0x006DE3)
     static let toolStatus = panel(0x006E56, 0x50DCBA)
 
+    static let settingsGroup = panel(0xF5F5F6, 0x38383A)
+    static let settingsHighlight = panel(0xE6F1FF, 0x284F7C)
+    static let settingsLine = panel(0xE4E4E7, 0x48484B)
+
     init(settingsRGB value: UInt32) {
         self.init(.sRGB, red: Double(value >> 16 & 255) / 255,
                   green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)
@@ -29,40 +34,54 @@ extension Color {
 // 浅色分组统一使用中性灰，图标和实时读数保留各自的强调色。
 struct SettingsCardBackground: View {
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        shape.fill(Color(settingsRGB: 0xF4F4F4))
-            .overlay(shape.strokeBorder(Color(settingsRGB: 0xEAEAEA), lineWidth: 0.75))
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        shape.fill(Color.settingsGroup)
+            .overlay(shape.strokeBorder(Color.settingsLine, lineWidth: 0.6))
     }
 }
 
-struct SettingsArtwork: View {
-    private static let cache = NSCache<NSString, NSImage>()
-    private let image: NSImage?
+// 隔离图片解码。背景图按名称只解码一次，不占用切换页面时的主线程。
+private actor SettingsImages {
+    static let shared = SettingsImages()
+    private let cache = NSCache<NSString, CGImage>()
 
-    init(_ name: String) {
-        if let cached = Self.cache.object(forKey: name as NSString) {
-            image = cached
-            return
-        }
+    func load(_ name: String) -> CGImage? {
+        if let image = cache.object(forKey: name as NSString) { return image }
         #if SWIFT_PACKAGE
         let bundle = Bundle.module
         #else
         let bundle = Bundle.main
         #endif
-        image = bundle.url(forResource: name, withExtension: "png", subdirectory: "SettingsArt")
-            .flatMap { NSImage(contentsOf: $0) }
-        if let image { Self.cache.setObject(image, forKey: name as NSString) }
-    }
-
-    var body: some View {
-        if let image {
-            Image(nsImage: image).resizable().interpolation(.high).accessibilityHidden(true)
-        } else {
-            Color.clear
-        }
+        guard let url = bundle.url(forResource: name, withExtension: "png", subdirectory: "SettingsArt"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0,
+                  [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+        cache.setObject(image, forKey: name as NSString)
+        return image
     }
 }
 
+struct SettingsArtwork: View {
+    private let name: String
+    @PanelState private var image: CGImage?
+
+    init(_ name: String) { self.name = name }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 2).resizable().interpolation(.high)
+            } else {
+                Color.clear
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: name) {
+            let loaded = await SettingsImages.shared.load(name)
+            if !Task.isCancelled { image = loaded }
+        }
+    }
+}
 struct SettingsLandscape: View {
     @Environment(\.colorScheme) private var scheme
 
@@ -76,7 +95,7 @@ struct SettingsLandscape: View {
 }
 
 enum SettingsIconStyle {
-    case tile, plain, tinted
+    case tile, plain, tinted, navigation, detail
 }
 
 private struct SettingsIconStyleKey: EnvironmentKey {
@@ -122,14 +141,16 @@ struct SettingsIcon: View {
     var body: some View {
         let colors = palette
         let dark = scheme == .dark
-        let tile = !dark && style == .tile
+        let navigation = style == .navigation
+        let tile = navigation || (!dark && style == .tile)
         let ink = Color(settingsRGB: dark ? colors.dark : colors.ink)
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: navigation ? 5 : 6, style: .continuous)
         Image(systemName: symbol)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: tile ? 12 : 15, weight: tile ? .semibold : .medium))
-            .foregroundStyle(tile ? .white : ink)
-            .frame(width: 22, height: 22)
+            .font(.system(size: navigation ? 11 : (tile ? 12 : style == .detail ? 14 : 15),
+                          weight: tile ? .semibold : .medium))
+            .foregroundStyle(tile ? .white : ink.opacity(style == .detail ? 0.88 : 1))
+            .frame(width: navigation ? 19 : 22, height: navigation ? 19 : 22)
             .background {
                 if tile {
                     shape.fill(LinearGradient(colors: [Color(settingsRGB: colors.top), Color(settingsRGB: colors.bottom)],
@@ -165,18 +186,26 @@ struct SettingsSegments<Value: Hashable>: View {
     var showsSelection = true
     var neutral = false
     var symbol: ((Value) -> String?)? = nil
+    var symbolColor: ((Value) -> Color)? = nil
+    var onPoint: ((Value) -> Void)? = nil
     let title: (Value) -> String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
 
+    @PanelState private var pointing: Value?
+    @Environment(\.colorSchemeContrast) private var contrast
     private var index: Int { items.firstIndex(of: selection) ?? 0 }
 
     private func segment(_ item: Value) -> some View {
         HStack(spacing: 6) {
             if let icon = symbol?(item) {
-                Image(systemName: icon).foregroundStyle(item == selection ? Color.toolLink : .secondary)
+                if let symbolColor {
+                    SettingsIcon(icon, symbolColor(item)).environment(\.settingsIconStyle, .plain)
+                } else {
+                    Image(systemName: icon).foregroundStyle(item == selection ? Color.toolLink : .secondary)
+                }
             }
-            Text(title(item)).font(.body.weight(.medium)).monospacedDigit()
+            Text(title(item)).font(.body.weight(symbolColor != nil && item == selection ? .semibold : .medium)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.85)
         }.frame(width: width, height: height).contentShape(Rectangle())
     }
@@ -184,29 +213,70 @@ struct SettingsSegments<Value: Hashable>: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(items, id: \.self) { item in
-                Button { if item != selection { selection = item } } label: { segment(item) }
+                Button { if item != selection { selection = item } } label: {
+                    if symbolColor != nil {
+                        segment(item)
+                            .foregroundStyle(item == selection ? Color.panel(0x003D88, 0xFFFFFF) : Color.primary)
+                            .background {
+                                if item == pointing && item != selection {
+                                    RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.055))
+                                }
+                            }
+                            .onHover { inside in
+                                if inside {
+                                    pointing = item
+                                    if item != selection { onPoint?(item) }
+                                } else if pointing == item { pointing = nil }
+                            }
+                    } else {
+                        segment(item)
+                    }
+                }
+                .accessibilityAddTraits(item == selection ? .isSelected : [])
             }
         }
         .buttonStyle(SettingsPressStyle())
-        .overlay {
-            HStack(spacing: 0) {
-                ForEach(items, id: \.self) { segment($0) }
-            }
-            .foregroundStyle(neutral ? Color.primary : Color(nsColor: .alternateSelectedControlTextColor))
-            .background(neutral ? Color.panel(0xFFFFFF, 0x606063) : (enabled ? Color.accentColor : Color.gray.opacity(0.5)))
-            .mask(alignment: .leading) {
+        .background(alignment: .leading) {
+            // 设置导航只移动底色，彩色图标不用跟着遮罩再绘制一遍。
+            if symbolColor != nil && showsSelection {
                 RoundedRectangle(cornerRadius: height / 4, style: .continuous)
+                    .fill(Color.panel(0xFFFFFF, 0x63636A))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: height / 4, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.55 : 0.14), lineWidth: 0.7)
+                    }
                     .frame(width: width, height: height)
                     .offset(x: CGFloat(index) * width)
                     .animation(reduceMotion ? nil : .smooth(duration: 0.17), value: selection)
             }
-            .opacity(showsSelection ? 1 : 0)
-            .allowsHitTesting(false)
+        }
+        .overlay {
+            if symbolColor == nil {
+                HStack(spacing: 0) {
+                    ForEach(items, id: \.self) { segment($0) }
+                }
+                .foregroundStyle(neutral ? Color.primary : Color(nsColor: .alternateSelectedControlTextColor))
+                .background(neutral ? Color.panel(0xFFFFFF, 0x606063) : (enabled ? Color.accentColor : Color.gray.opacity(0.5)))
+                .mask(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: height / 4, style: .continuous)
+                        .frame(width: width, height: height)
+                        .offset(x: CGFloat(index) * width)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.17), value: selection)
+                }
+                .opacity(showsSelection ? 1 : 0)
+                .allowsHitTesting(false)
+            }
         }
         .padding(2)
         .background {
             let capsule = RoundedRectangle(cornerRadius: height / 4 + 2, style: .continuous)
-            if neutral { capsule.fill(Color.toolField) } else { capsule.fill(.quaternary) }
+            if symbolColor != nil {
+                capsule.fill(Color.panel(0xE6E6E8, 0x404043))
+            } else if neutral {
+                capsule.fill(Color.toolField)
+            } else {
+                capsule.fill(.quaternary)
+            }
         }
         .onMoveCommand { direction in
             guard enabled, direction == .left || direction == .right else { return }
@@ -227,11 +297,67 @@ struct SettingsSegments<Value: Hashable>: View {
 
 extension Toggle {
     // 使用系统开关本身的按压、拖动和回弹，外层只负责设置行的尺寸。
-    func settingsSwitch() -> some View {
+    func settingsSwitch(_ size: ControlSize = .mini) -> some View {
         labelsHidden()
             .toggleStyle(.switch)
-            .controlSize(.mini)
+            .controlSize(size)
             .fixedSize()
             .frame(minHeight: 28)
+    }
+}
+
+// 保留原生菜单的勾选、键盘导航和关闭行为，收起时与分段控件对齐。
+struct SettingsMenu<Value: Hashable>: View {
+    let label: String
+    let items: [Value]
+    @Binding var selection: Value
+    let width: CGFloat
+    let title: (Value) -> String
+
+    var body: some View {
+        Menu {
+            Picker(label, selection: $selection) {
+                ForEach(items, id: \.self) { Text(title($0)).tag($0) }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Text(title(selection)).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.settingsSecondary)
+            }
+            .font(.system(size: 12.5))
+            .padding(.horizontal, 10).frame(width: width, height: 25)
+            .background(Color.panel(0xFFFFFF, 0x4B4B4E), in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.13), lineWidth: 0.7) }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(SettingsPressStyle()).menuIndicator(.hidden)
+        .accessibilityLabel(label).accessibilityValue(title(selection))
+    }
+}
+
+// 设置窗口内的紧凑分组。浮窗仍使用各工具原来的样式和尺寸。
+struct CompactSettingsGroup<Content: View>: View {
+    let title: String?
+    let inset: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String? = nil, inset: CGFloat = 15, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.inset = inset
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title {
+                Text(title).font(.system(size: 13.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 0, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, inset)
+                .background(SettingsCardBackground())
+        }
     }
 }

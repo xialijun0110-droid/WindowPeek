@@ -1,11 +1,62 @@
 import AppKit
 import SwiftUI
 
+// 只缓存显示用的图标。应用替换后路径可能没变，复用时还要核对文件标记。
+private actor RemovalIconCache {
+    static let shared = RemovalIconCache()
+
+    private final class Entry {
+        let stamp: RemovalStamp
+        let image: CGImage
+
+        init(stamp: RemovalStamp, image: CGImage) {
+            self.stamp = stamp
+            self.image = image
+        }
+    }
+
+    private let icons = NSCache<NSURL, Entry>()
+
+    private init() { icons.countLimit = 128 }
+
+    func image(for app: RemovalApp) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = app.url as NSURL
+        if let entry = icons.object(forKey: key), entry.stamp == app.stamp { return entry.image }
+        let source = NSWorkspace.shared.icon(forFile: app.url.path)
+        var rect = CGRect(x: 0, y: 0, width: 88, height: 88)
+        guard let image = source.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        icons.setObject(Entry(stamp: app.stamp, image: image), forKey: key)
+        return image
+    }
+}
+
+private struct RemovalIcon: View {
+    let app: RemovalApp
+    let edge: CGFloat
+    @PanelState private var image: CGImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 2).resizable()
+            } else {
+                Image(systemName: "app.dashed").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: edge, height: edge)
+        .accessibilityHidden(true)
+        .task(id: app) {
+            let icon = await RemovalIconCache.shared.image(for: app)
+            if !Task.isCancelled { image = icon }
+        }
+    }
+}
+
 struct RemovalView: View {
     @ObservedObject var model: RemovalModel
     @PanelState private var confirmation: RemovalModel.Action?
     @Environment(\.accessibilityReduceMotion) private var still
-    @PanelState private var hovered: URL?
     @PanelState private var filter = "全部"
     private var matches: [RemovalApp] {
         let query = model.query.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -32,7 +83,6 @@ struct RemovalView: View {
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
         .animation(still ? nil : .easeOut(duration: 0.18), value: model.target?.id)
-        .animation(still ? nil : .easeOut(duration: 0.14), value: model.loading)
         .animation(still ? nil : .easeOut(duration: 0.16), value: model.moved.isEmpty)
         .disabled(model.changing)
         .sheet(item: $confirmation) { action in
@@ -50,52 +100,72 @@ struct RemovalView: View {
     }
 
     private var catalog: some View {
-        VStack(spacing:12) {
+        let visible = matches
+        return VStack(spacing:12) {
             HStack(spacing:10) {
                 ApplicationSearchField(query:$model.query).frame(minWidth:104)
                 SettingsSegments(label:"应用筛选",items:["全部","可检查"],selection:$filter,width:61,title:{ $0 })
                 FridayToolButton("arrow.clockwise", "刷新应用列表") { Task { await model.refresh() } }.disabled(model.loading)
             }
             HStack {
-                Text(model.loading ? "正在读取应用…" : "\(matches.count) 个应用").font(.callout.weight(.medium))
+                Text(model.loading ? "正在读取应用…" : "\(visible.count) 个应用").font(.callout.weight(.medium))
                 Spacer()
                 Button("选择其他应用…",systemImage:"folder.badge.plus",action:model.choose).disabled(model.loading)
             }
-            if model.loading { progress("正在读取应用…") }
-            else if matches.isEmpty {
-                ContentUnavailableView("没有匹配的应用",systemImage:"magnifyingglass",description:Text("尝试搜索名称、版本或应用标识。"))
+            if model.loading && model.apps.isEmpty { progress("正在读取应用…") }
+            else if visible.isEmpty {
+                ContentUnavailableView("没有匹配的应用", systemImage: "magnifyingglass",
+                                       description: Text("尝试搜索名称、版本或应用标识。"))
             } else {
-                List(matches) { app in
-                    Button { model.inspect(app) } label: {
-                        HStack(spacing:12) {
-                            icon(app,34)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(app.name).font(.body.weight(.medium)).lineLimit(1)
-                                Text(app.url.path).font(.callout).foregroundStyle(Color.settingsSecondary).lineLimit(1).truncationMode(.middle)
+                // 刷新时保留原有列表和滚动位置，索引完成后再允许操作。
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visible) { app in
+                            ApplicationRow(app: app) { model.inspect(app) }
+                            if app.id != visible.last?.id {
+                                Color.settingsLine.frame(height: 0.5).padding(.leading, 58)
                             }
-                            Spacer(minLength:4)
-                            Text(app.version).lineLimit(1).foregroundStyle(Color.settingsSecondary).font(.callout.monospacedDigit())
-                            Image(systemName:app.protected ? "lock" : "chevron.forward").frame(width:15).foregroundStyle(Color.settingsSecondary)
-                        }.frame(minHeight:49).contentShape(Rectangle())
-                            .background(hovered == app.url ? Color.toolSelection : .clear, in: RoundedRectangle(cornerRadius: 9))
-                    }.buttonStyle(SettingsPressStyle()).disabled(app.protected)
-                        .onHover { inside in
-                            if inside && !app.protected { hovered = app.url }
-                            else if hovered == app.url { hovered = nil }
                         }
-                        .help(app.protected ? "受保护的应用" : "检查 \(app.url.path)")
-                        .accessibilityHint(app.protected ? "受保护的应用" : "查看应用及关联文件")
-                }.listStyle(.plain).scrollContentBackground(.hidden)
-                    .fridayGroup().clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                }
+                .disabled(model.loading)
+                .background(SettingsCardBackground())
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             Label("仅检查所选应用。默认保留缓存、配置和个人数据。",systemImage:"lock.shield")
                 .font(.callout).foregroundStyle(Color.settingsSecondary).frame(maxWidth:.infinity,alignment:.leading)
         }
     }
 
-    private func icon(_ app: RemovalApp,_ edge: CGFloat) -> some View {
-        Image(nsImage:NSWorkspace.shared.icon(forFile:app.url.path)).resizable()
-            .frame(width:edge,height:edge).accessibilityHidden(true)
+    private struct ApplicationRow: View {
+        let app: RemovalApp
+        let inspect: () -> Void
+        @PanelState private var hovered = false
+
+        var body: some View {
+            let protected = app.protected
+            Button(action: inspect) {
+                HStack(spacing: 12) {
+                    RemovalIcon(app: app, edge: 34)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.name).font(.body.weight(.medium)).lineLimit(1)
+                        Text(app.url.path).font(.callout).foregroundStyle(Color.settingsSecondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 4)
+                    Text(app.version).lineLimit(1).foregroundStyle(Color.settingsSecondary).font(.callout.monospacedDigit())
+                    Image(systemName: protected ? "lock" : "chevron.forward")
+                        .frame(width: 15).foregroundStyle(Color.settingsSecondary)
+                }
+                .padding(.horizontal, 10).frame(minHeight: 49).contentShape(Rectangle())
+                .background(hovered && !protected ? Color.settingsHighlight : .clear, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .padding(3)
+            .buttonStyle(SettingsPressStyle()).disabled(protected)
+            .onHover { hovered = $0 }
+            .help(protected ? "受保护的应用" : "检查 \(app.url.path)")
+            .accessibilityHint(protected ? "受保护的应用" : "查看应用及关联文件")
+        }
     }
 
     private func progress(_ text: String) -> some View {
@@ -107,7 +177,7 @@ struct RemovalView: View {
             HStack(spacing: 10) {
                 FridayToolButton("chevron.backward", "返回应用列表", action: model.back)
                     .keyboardShortcut(.cancelAction)
-                icon(app, 44)
+                RemovalIcon(app: app, edge: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(app.name).font(.title3.weight(.semibold)).lineLimit(1)
                     Text(app.bundleID).font(.callout).foregroundStyle(Color.settingsSecondary)

@@ -4,7 +4,6 @@ import SwiftUI
 struct SettingsKeyboard: View {
     let shortcut: Shortcut
     let tint: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
     private let key: String
@@ -15,90 +14,69 @@ struct SettingsKeyboard: View {
         key = String(shortcut.label.split(separator: " ", maxSplits: 1).last ?? "")
     }
 
-    var body: some View {
-        GeometryReader { geometry in
-            let size = geometry.size
-            let unit = max(1, min((size.width - 30) / 15, (size.height - 28) / 4.45))
-            let height = unit * 0.89
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    letters("`1234567890-=", unit)
-                    cap("⌫", unit * 2, key == "⌫")
-                }
-                HStack(spacing: 0) {
-                    cap("tab", unit * 1.5, key == "Tab")
-                    letters("QWERTYUIOP[]", unit)
-                    cap("\\", unit * 1.5, key == "\\")
-                }
-                HStack(spacing: 0) {
-                    cap("⇪", unit * 1.75)
-                    letters("ASDFGHJKL;'", unit)
-                    cap("↩", unit * 2.25, key == "↩")
-                }
-                HStack(spacing: 0) {
-                    cap("⇧", unit * 2.25, shortcut.modifiers.contains(.shift))
-                    letters("ZXCVBNM,./", unit)
-                    cap("⇧", unit * 2.75)
-                }
-                HStack(spacing: 0) {
-                    cap("fn", unit)
-                    cap("⌃", unit, shortcut.modifiers.contains(.control))
-                    cap("⌥", unit * 1.25, shortcut.modifiers.contains(.option))
-                    cap("⌘", unit * 1.4, shortcut.modifiers.contains(.command))
-                    cap("", unit * 3.7, key == "空格")
-                    if Self.mainKeys.contains(key) {
-                        cap("⌘", unit * 1.4)
-                        cap("⌥", unit * 1.25)
-                    } else {
-                        // F 键、数字小键盘等不在精简布局内，给它们留一个临时键位。
-                        cap(key, unit * 2.65, true)
-                    }
-                    cap("←", unit, key == "←")
-                    cap("↑", unit, key == "↑")
-                    cap("↓", unit, key == "↓")
-                    cap("→", unit, key == "→")
-                }
-            }
-            .frame(width: unit * 15, height: height * 5)
-            .padding(6)
-            .background(chassis)
-            .position(x: size.width / 2, y: size.height / 2)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.17), value: shortcut)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("组合键 \(shortcut.label)")
-    }
-
     private static let mainKeys = Set("`1234567890-=QWERTYUIOP[]\\ASDFGHJKL;'ZXCVBNM,./←↑↓→⌫↩".map(String.init))
         .union(["空格", "Tab"])
 
-    private func letters(_ string: String, _ width: CGFloat) -> some View {
-        ForEach(Array(string), id: \.self) { character in
-            cap(String(character), width, key == String(character))
-        }
-    }
-
-    private var chassis: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        return shape.fill(Color(settingsRGB: scheme == .dark ? 0x41444C : 0xD1D4DB))
-            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.7))
-            .shadow(color: .black.opacity(0.15), radius: 2.5, y: 1)
-    }
-
-    private func cap(_ glyph: String, _ width: CGFloat, _ active: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-        let base = Color(settingsRGB: scheme == .dark ? 0x22242A : 0xFFFFFF)
-        return Text(glyph)
-            .font(.system(size: glyph.count > 3 ? 9 : 11, weight: active ? .semibold : .medium))
-            .lineLimit(1).minimumScaleFactor(0.75)
-            .foregroundStyle(active ? Color.white : .primary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                shape.fill(active ? tint : base)
-                    .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
+    var body: some View {
+        let dark = scheme == .dark
+        let background = Color(settingsRGB: dark ? 0x41444C : 0xD1D4DB)
+        let capColor = Color(settingsRGB: dark ? 0x22242A : 0xFFFFFF)
+        let outline = Color(nsColor: .separatorColor)
+        // 示意图没有独立可交互的按键，整块绘制可以省去六十多个视图的排版和阴影图层。
+        Canvas(rendersAsynchronously: true) { context, size in
+            let unit = max(1, min((size.width - 30) / 15, (size.height - 28) / 4.45))
+            let height = unit * 0.89
+            let panel = CGRect(x: (size.width - unit * 15) / 2, y: (size.height - height * 5) / 2,
+                               width: unit * 15, height: height * 5)
+            let shell = Path(roundedRect: panel.insetBy(dx: -6, dy: -6), cornerRadius: 11)
+            context.fill(shell, with: .color(background))
+            context.stroke(shell, with: .color(outline), lineWidth: 0.7)
+            var x = panel.minX
+            var y = panel.minY
+            func nextRow() { x = panel.minX; y += height }
+            func cap(_ glyph: String, _ units: CGFloat = 1, active: Bool = false) {
+                let rect = CGRect(x: x, y: y, width: unit * units, height: height).insetBy(dx: 1.5, dy: 1.5)
+                x += unit * units
+                let shape = Path(roundedRect: rect, cornerRadius: 4.5)
+                context.fill(shape, with: .color(active ? tint : capColor))
+                context.stroke(shape, with: .color(outline), lineWidth: 0.5)
+                let label = Text(verbatim: glyph)
+                    .font(.system(size: glyph.count > 3 ? 9 : 11, weight: active ? .semibold : .medium))
+                    .foregroundColor(active ? .white : .primary)
+                context.draw(label, at: CGPoint(x: rect.midX, y: rect.midY))
             }
-            .padding(1.5)
-            .frame(width: width)
+            func letters(_ keys: String) {
+                for letter in keys { cap(String(letter), active: key == String(letter)) }
+            }
+            letters("`1234567890-=")
+            cap("⌫", 2, active: key == "⌫")
+            nextRow()
+            cap("tab", 1.5, active: key == "Tab")
+            letters("QWERTYUIOP[]")
+            cap("\\", 1.5, active: key == "\\")
+            nextRow()
+            cap("⇪", 1.75)
+            letters("ASDFGHJKL;'")
+            cap("↩", 2.25, active: key == "↩")
+            nextRow()
+            cap("⇧", 2.25, active: shortcut.modifiers.contains(.shift))
+            letters("ZXCVBNM,./")
+            cap("⇧", 2.75)
+            nextRow()
+            cap("fn")
+            cap("⌃", active: shortcut.modifiers.contains(.control))
+            cap("⌥", 1.25, active: shortcut.modifiers.contains(.option))
+            cap("⌘", 1.4, active: shortcut.modifiers.contains(.command))
+            cap("", 3.7, active: key == "空格")
+            if Self.mainKeys.contains(key) {
+                cap("⌘", 1.4)
+                cap("⌥", 1.25)
+            } else {
+                cap(key, 2.65, active: true)
+            }
+            letters("←↑↓→")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("组合键 \(shortcut.label)")
     }
 }

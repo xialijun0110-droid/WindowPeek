@@ -6,7 +6,7 @@
 
 **[下载最新版](https://github.com/xialijun0110-droid/WindowPeek/releases/latest)** · macOS 14 及以上 · 支持 Apple 芯片和 Intel
 
-[文件处理轮盘](#文件处理轮盘) · [本地开发服务中心](#本地开发服务中心) · [录音转文字](#录音转文字) · [AI 任务灵动岛](#ai-任务灵动岛) · [应用深度卸载](#应用深度卸载) · [工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
+[设置导航](#设置导航) · [文件处理轮盘](#文件处理轮盘) · [本地开发服务中心](#本地开发服务中心) · [录音转文字](#录音转文字) · [AI 任务灵动岛](#ai-任务灵动岛) · [应用深度卸载](#应用深度卸载) · [工作区](#一键工作区) · [中转站](#文件中转站) · [端口管理](#端口管理) · [截图贴图](#截图贴图) · [窗口管理](#窗口管理) · [剪贴板](#剪贴板历史) · [菜单栏监控](#菜单栏监控)
 
 <details>
 <summary>安装、旧版升级与首次打开提示</summary>
@@ -46,7 +46,59 @@
 
 </details>
 
-> 下方新版界面使用示例数据，图片会根据系统的深浅色偏好切换。
+> 界面中的会话、应用和文件均为示例。支持两种外观的截图会跟随系统切换，也可以点开原图对照。
+
+## 设置导航
+
+从菜单栏打开「设置」，在左侧选分类，在顶部切换工具。例如，想改拖动文件时的触发键，点「文件与剪贴板 → 文件处理轮盘」即可。切去其他分类再回来，会回到上次查看的工具。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-windows-dark.png">
+    <img src="docs/screenshots/settings-windows.png" width="832" alt="桌面与窗口分类下，顶部可在窗口管理、工作区和排除应用之间切换">
+  </picture>
+</p>
+
+| 左侧分类 | 顶部工具 |
+| --- | --- |
+| 桌面与窗口 | 窗口管理、工作区、排除应用 |
+| 截图与录音 | 截图贴图、录音转文字 |
+| 文件与剪贴板 | 剪贴板、文件中转站、文件处理轮盘 |
+| 开发与 AI | 开发服务、AI 任务灵动岛 |
+| 系统与应用 | 系统监控、风扇与温度、应用深度卸载 |
+
+**找不到入口时，按 <kbd>⌘ F</kbd> 搜索。** 输入「文件」可查看相关工具，输入「Codex」可直达 AI 任务灵动岛。用 <kbd>↑</kbd> <kbd>↓</kbd> 选择，按 <kbd>Return</kbd> 打开，按 <kbd>Esc</kbd> 退出搜索。
+
+<details>
+<summary>查看搜索、小窗口和各页深浅色截图</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-search-dark.png">
+    <img src="docs/screenshots/settings-search.png" width="832" alt="搜索文件后，使用方向键选中文件处理轮盘">
+  </picture>
+</p>
+
+点左上角的侧栏按钮可以收起或展开分类。缩小窗口时，侧栏和表单会逐渐收紧，轮盘的触发键改用下拉菜单。窗口空闲时会提前准备常用页面，切回前台后继续。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-compact-dark.png">
+    <img src="docs/screenshots/settings-compact.png" width="682" alt="小窗口中的文件处理轮盘，保留两列可拖动的操作和显示与保存选项">
+  </picture>
+</p>
+
+| 页面 | 浅色 | 深色 |
+| --- | --- | --- |
+| 窗口管理 | [查看浅色](docs/screenshots/settings-windows.png) | [查看深色](docs/screenshots/settings-windows-dark.png) |
+| 搜索设置 | [查看浅色](docs/screenshots/settings-search.png) | [查看深色](docs/screenshots/settings-search-dark.png) |
+| 小窗口 | [查看浅色](docs/screenshots/settings-compact.png) | [查看深色](docs/screenshots/settings-compact-dark.png) |
+| 文件中转站 | [查看浅色](docs/screenshots/settings-transfer.png) | [查看深色](docs/screenshots/settings-transfer-dark.png) |
+| 通用 | [查看浅色](docs/screenshots/general.png) | [查看深色](docs/screenshots/general-dark.png) |
+| 快捷键 | [查看浅色](docs/screenshots/shortcuts.png) | [查看深色](docs/screenshots/shortcuts-dark.png) |
+| 排除应用 | [查看浅色](docs/screenshots/exclusions.png) | [查看深色](docs/screenshots/exclusions-dark.png) |
+
+</details>
 
 ## 文件处理轮盘
 
@@ -70,7 +122,7 @@
 <details>
 <summary>查看压缩预览、轮盘设置和深浅色原图</summary>
 
-在「设置 → 文件处理轮盘」中可更改触发键、轮盘大小和默认保存位置。按文件类型拖动右侧手柄，常用动作就能放在顺手的方向。
+在「设置 → 文件与剪贴板 → 文件处理轮盘」中可更改触发键、轮盘大小和默认保存位置。按文件类型拖动右侧手柄，常用动作就能放在顺手的方向。
 
 <p align="center">
   <picture>
@@ -112,7 +164,7 @@
   </picture>
 </p>
 
-在「设置 → 开发服务」添加本机启动项，或连接本机 Docker。将数据库、缓存和后端接口放进同一服务组，可以等上一项就绪后再启动下一项。已运行的服务会复用。停止服务组时，只停止由本组启动且没有其他组共用的服务。
+在「设置 → 开发与 AI → 开发服务」添加本机启动项，或连接本机 Docker。将数据库、缓存和后端接口放进同一服务组，可以等上一项就绪后再启动下一项。已运行的服务会复用。停止服务组时，只停止由本组启动且没有其他组共用的服务。
 
 **外部进程只读。** 对可管理的服务执行启动、停止或重启前，星期五会请你确认。
 
@@ -202,7 +254,7 @@
 
 ## AI 任务灵动岛
 
-在「设置 → AI 任务灵动岛」开启监控，选择 Codex、Claude Code 或两者。屏幕顶部会显示智能体图标和活跃任务数。两个智能体同时工作时，图标会并排显示。
+在「设置 → 开发与 AI → AI 任务灵动岛」开启监控，选择 Codex、Claude Code 或两者。屏幕顶部会显示智能体图标和活跃任务数。两个智能体同时工作时，图标会并排显示。
 
 把指针移到灵动岛上，展开后就能看到每个智能体正在处理的项目和当前进度。如果同一个智能体在同名项目中开了多个会话，智能体名称旁还会显示会话编号的后六位。
 
@@ -256,7 +308,7 @@
   </picture>
 </p>
 
-恢复布局需要「辅助功能」权限。默认只匹配已打开的窗口。在「设置 → 工作区」里，可以指定切换后聚焦的窗口，或开启「自动打开未运行的应用」。打开应用不会替你找回已关闭的文档或网页。
+恢复布局需要「辅助功能」权限。默认只匹配已打开的窗口。在「设置 → 桌面与窗口 → 工作区」里，可以指定切换后聚焦的窗口，或开启「自动打开未运行的应用」。打开应用不会替你找回已关闭的文档或网页。
 
 ## 文件中转站
 
@@ -269,7 +321,7 @@
   </picture>
 </p>
 
-截图、贴图和剪贴板中的图片也能直接加入中转站。清空列表会保留原文件。星期五生成的临时图片默认保留 24 小时，可在「设置 → 文件中转站」中调整。
+截图、贴图和剪贴板中的图片也能直接加入中转站。清空列表会保留原文件。星期五生成的临时图片默认保留 24 小时，可在「设置 → 文件与剪贴板 → 文件中转站」中调整。
 
 ## 端口管理
 
@@ -340,15 +392,18 @@
 
 [![窗口总览中选中了第二个窗口，缩略图下方显示应用内存占用](docs/screenshots/window-overview.png)](docs/screenshots/window-overview.png)
 
-在「设置 → **排除应用**」中搜索应用，打开右侧开关即可将它从总览中隐藏。手动截图仍会包含屏幕上的可见内容。
+在「设置 → 桌面与窗口 → 排除应用」中搜索应用，打开右侧开关即可将它从总览中隐藏。手动截图仍会包含屏幕上的可见内容。
 
 <p align="center">
-  <a href="docs/screenshots/exclusions.png"><img src="docs/screenshots/exclusions.png" width="560" alt="已排除列表中有备忘录、邮件和信息三个应用"></a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/exclusions-dark.png">
+    <img src="docs/screenshots/exclusions.png" width="832" alt="排除应用设置页选中已排除，显示备忘录、邮件和信息">
+  </picture>
 </p>
 
 ## 剪贴板历史
 
-在「设置 → 剪贴板」开启记录后，按 <kbd>⌘ ⇧ V</kbd> 搜索复制过的文字、图片和文件，选中卡片后按回车粘贴。历史默认关闭，开启后在本机加密保存。
+在「设置 → 文件与剪贴板 → 剪贴板」开启记录后，按 <kbd>⌘ ⇧ V</kbd> 搜索复制过的文字、图片和文件，选中卡片后按回车粘贴。历史默认关闭，开启后在本机加密保存。
 
 [![剪贴板历史中选中了收藏的行程卡片，旁边是图片、文件和文字](docs/screenshots/clipboard-history.png)](docs/screenshots/clipboard-history.png)
 
@@ -364,7 +419,7 @@
 <details>
 <summary>风扇调速 · 从旧版升级与温度保护</summary>
 
-仅查看温度和转速无需授权。若旧版已授权调速，建议升级前先切回「系统自动」，再点「取消调速服务」。升级后如需调速，请在「设置 → 风扇与温度」授权新版服务，避免同时使用多个调速工具。
+仅查看温度和转速无需授权。若旧版已授权调速，建议升级前先切回「系统自动」，再点「取消调速服务」。升级后如需调速，请在「设置 → 系统与应用 → 风扇与温度」授权新版服务，避免同时使用多个调速工具。
 
 两侧风扇的目标转速都设为各自的硬件上限时，CPU 或 GPU 温度达到 85°C 仍可应用最大转速。其他手动档位保留 85°C 限制。系统热压力过高或温度读数不完整时，两种模式都会停止调速或拒绝应用。
 

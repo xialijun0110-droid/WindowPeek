@@ -190,65 +190,59 @@ struct TransferSettings<Keys: View>: View {
     @PanelState private var confirming = false
     let keys: Keys
     var body: some View {
-        SettingsSection(grouped:true) {
-            HStack(spacing:16) {
-                ZStack {
-                    ForEach(0..<2,id:\.self) { i in
-                        SettingsArtwork(i == 0 ? "wide-d" : "wide-l").scaledToFill().frame(width:49,height:32).clipped()
-                            .padding(2).background(.white,in:RoundedRectangle(cornerRadius:3)).shadow(color:.black.opacity(0.2),radius:2)
-                            .rotationEffect(.degrees(i == 0 ? 6 : -6)).offset(x:i == 0 ? 5 : -4,y:i == 0 ? -6 : 5)
-                    }
-                    if !model.files.isEmpty {
-                        Text("\(model.files.count)").font(.caption.bold()).foregroundStyle(.white).padding(3)
-                            .background(Color.toolActive,in:Capsule()).offset(x:25,y:16)
-                    }
-                }.frame(width:65).accessibilityHidden(true)
-                VStack(alignment:.leading,spacing:4) {
-                    Text("启用文件中转站").font(.headline)
-                    Text("临时收集文件和截图，再一起拖到其他应用").font(.callout).foregroundStyle(.secondary)
+        CompactSettingsGroup {
+            HStack {
+                SettingsIcon("tray.full", .orange)
+                Text("启用文件中转站").fontWeight(.medium)
+                if !model.files.isEmpty {
+                    Text("\(model.files.count) 项").font(.callout).foregroundStyle(Color.settingsSecondary)
                 }
                 Spacer()
-                Toggle("启用文件中转站",isOn:$model.enabled).settingsSwitch()
-            }.frame(height:66)
+                Toggle("启用文件中转站", isOn: $model.enabled).settingsSwitch(.small)
+            }
+            .toolLine(52)
+            .help("临时收集文件和截图，再一起拖到其他应用")
         }
         Group {
-            SettingsSection("唤起方式",grouped:true) {
-                toggle("拖动文件到屏幕边缘","sidebar.right",.blue,$model.edge)
+            CompactSettingsGroup("唤起方式") {
+                toggle("拖动文件到屏幕边缘", "sidebar.right", .blue, $model.edge)
                 line
-                row("触发位置","display",.teal) {
-                    SettingsSegments(label:"触发位置",items:["左侧","右侧","底部"],selection:$model.position,width:76,neutral:true,title:{$0})
+                row("触发位置", "display", .teal) {
+                    SettingsSegments(label:"触发位置",items:["左侧","右侧","底部"],selection:$model.position,width:61,height:22,neutral:true,title:{$0})
                 }.disabled(!model.edge)
                 line
-                toggle("拖动文件时晃动鼠标","cursorarrow.motionlines",.indigo,$model.shake)
+                toggle("拖动文件时晃动鼠标", "cursorarrow.motionlines", .indigo, $model.shake)
                 line
-                keys
+                keys.frame(minHeight: 41)
             }
-            SettingsSection("显示与存储",grouped:true) {
-                toggle("自动收起到屏幕边缘","arrow.down.and.line.horizontal.and.arrow.up",.blue,$model.collapse)
+            CompactSettingsGroup("显示与存储") {
+                toggle("自动收起到屏幕边缘", "arrow.down.and.line.horizontal.and.arrow.up", .blue, $model.collapse)
                 line
-                toggle("重新打开时恢复文件列表","arrow.counterclockwise",.teal,$model.resume)
+                toggle("重新打开时恢复文件列表", "arrow.counterclockwise", .teal, $model.resume)
                 line
-                row("临时文件保留时间","clock",.purple) {
-                    Picker("",selection:$model.hours) {
-                        Text("1 小时").tag(1); Text("24 小时").tag(24); Text("7 天").tag(168)
-                    }.labelsHidden().frame(width:110)
+                row("临时文件保留时间", "clock", .purple) {
+                    SettingsMenu(label: "临时文件保留时间", items: [1, 24, 168], selection: $model.hours, width: 98) {
+                        $0 == 168 ? "7 天" : "\($0) 小时"
+                    }
                 }
                 line
-                row("已占用 " + (model.bytes == 0 ? "0 KB" : ByteCountFormatter.string(fromByteCount:model.bytes,countStyle:.file)),"internaldrive",.gray) {
+                row("已占用 " + (model.bytes == 0 ? "0 KB" : ByteCountFormatter.string(fromByteCount:model.bytes,countStyle:.file)), "internaldrive", .gray) {
                     Button("清理临时文件…") { confirming = true }
+                        .controlSize(.regular).font(.system(size: 12.5, weight: .medium))
                         .confirmationDialog("清理星期五生成的临时图片？原文件将保留。",isPresented:$confirming) {
                             Button("清理",role:.destructive) { model.cleanup(all:true) }
                         }
                 }
             }
         }.disabled(!model.enabled)
-        Label("清理仅移除星期五生成的临时文件，原文件会保留。",systemImage:"info.circle").font(.callout).foregroundStyle(.secondary)
+        Text("仅清理星期五生成的临时文件，原文件会保留。")
+            .font(.callout).foregroundStyle(Color.settingsSecondary)
     }
-    private var line:some View { Divider().padding(.leading,34) }
-    private func row<C:View>(_ label:String,_ icon:String,_ color:Color,@ViewBuilder _ end:()->C) -> some View {
-        HStack(spacing:12) { SettingsIcon(icon,color); Text(label); Spacer(); end() }.frame(minHeight:39)
+    private var line: some View { Color.settingsLine.frame(height: 0.5).padding(.leading, 34) }
+    private func row<C: View>(_ label: String, _ icon: String, _ color: Color, @ViewBuilder _ end: () -> C) -> some View {
+        HStack(spacing: 12) { SettingsIcon(icon, color); Text(label); Spacer(); end() }.frame(minHeight: 40.5)
     }
-    private func toggle(_ label:String,_ icon:String,_ color:Color,_ value:Binding<Bool>) -> some View {
-        row(label,icon,color) { Toggle(label,isOn:value).settingsSwitch() }
+    private func toggle(_ label: String, _ icon: String, _ color: Color, _ value: Binding<Bool>) -> some View {
+        row(label, icon, color) { Toggle(label, isOn: value).settingsSwitch(.small) }
     }
 }

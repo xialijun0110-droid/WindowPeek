@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 浅色标题和选项共用一张卡片，深色标题独立，选项之间用细分隔线。
+// 两种外观保持相同的标题、分组和行顺序。
 private struct ToolSettingsGroup<Rows: View>: View {
     let artwork: String
     let title: String
@@ -8,7 +8,6 @@ private struct ToolSettingsGroup<Rows: View>: View {
     let height: CGFloat
     @Binding var enabled: Bool
     @ViewBuilder let rows: () -> Rows
-    @Environment(\.colorScheme) private var scheme
 
     private var heading: some View {
         HStack(spacing: 10) {
@@ -24,17 +23,10 @@ private struct ToolSettingsGroup<Rows: View>: View {
     }
 
     var body: some View {
-        if scheme == .dark {
-            VStack(spacing: 8) {
-                heading.padding(.horizontal, 4).padding(.bottom, 5)
-                SettingsSection { rows() }
-            }
-        } else {
-            SettingsSection {
-                heading
-                Divider()
-                rows()
-            }
+        SettingsSection {
+            heading
+            Divider()
+            rows()
         }
     }
 }
@@ -48,7 +40,6 @@ struct ToolSettingsDetails<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @PanelState private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         SettingsSection {
@@ -63,7 +54,7 @@ struct ToolSettingsDetails<Content: View>: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                         .foregroundStyle(Color.settingsSecondary).rotationEffect(.degrees(expanded ? 90 : 0))
                         .accessibilityHidden(true)
-                }.frame(minHeight: scheme == .dark ? 40 : 32).contentShape(Rectangle())
+                }.frame(minHeight: 36).contentShape(Rectangle())
             }.buttonStyle(SettingsPressStyle())
                 .accessibilityLabel(title)
                 .accessibilityValue("\(detail)，\(expanded ? "已展开" : "已折叠")")
@@ -143,7 +134,6 @@ struct ClipboardSettings<ShortcutView: View>: View {
     let add: () -> Void
     let willDisable: () -> Void
     @ViewBuilder let shortcut: () -> ShortcutView
-    @Environment(\.colorScheme) private var scheme
     private final class Confirmation: ObservableObject {
         @Published var clearing = false
         @Published var retention: (days: Int, count: Int?)?
@@ -210,7 +200,7 @@ struct ClipboardSettings<ShortcutView: View>: View {
                 }.font(.callout).padding(.vertical, 8)
                 Divider().padding(.leading, 34)
             }
-            shortcut().frame(minHeight: scheme == .dark ? 47 : 42)
+            shortcut().frame(minHeight: 42)
                 .foregroundStyle(foreground)
                 .disabled(!history.enabled)
         }
@@ -222,7 +212,7 @@ struct ClipboardSettings<ShortcutView: View>: View {
                 Picker("普通记录保留时间", selection: Binding(get: { history.days }, set: changeRetention)) {
                     ForEach(ClipPolicy.days, id: \.self) { days in Text("\(days) 天").tag(days) }
                 }.labelsHidden().fixedSize()
-            }.frame(minHeight: scheme == .dark ? 47 : 42)
+            }.frame(minHeight: 42)
             .alert("缩短普通记录保留时间？", isPresented: Binding(
                 get: { confirmation.retention != nil },
                 set: { if !$0 { confirmation.retention = nil } }
@@ -245,7 +235,7 @@ struct ClipboardSettings<ShortcutView: View>: View {
                 Spacer()
                 Button("清空历史…", role: .destructive) { confirmation.clearing = true }
                     .disabled(history.entries.isEmpty)
-            }.frame(minHeight: scheme == .dark ? 47 : 42)
+            }.frame(minHeight: 42)
         }.padding(.top, 8)
         .disabled(!history.enabled)
         .alert("清空所有剪贴板历史？", isPresented: $confirmation.clearing) {
@@ -261,7 +251,7 @@ struct ClipboardSettings<ShortcutView: View>: View {
                 }
                 Spacer()
                 Button("添加应用…", action: add)
-            }.frame(minHeight: scheme == .dark ? 47 : 42)
+            }.frame(minHeight: 42)
             ForEach(history.excluded, id: \.self) { id in
                 Divider().padding(.leading, 34)
                 SettingsApplicationRow(id: id) { name in
@@ -269,7 +259,7 @@ struct ClipboardSettings<ShortcutView: View>: View {
                         Image(systemName: "minus.circle").frame(width: 26, height: 26).contentShape(Rectangle())
                     }.buttonStyle(SettingsPressStyle()).foregroundStyle(Color.settingsSecondary)
                         .accessibilityLabel("移除 \(name)").help("移除 \(name)")
-                }.frame(minHeight: scheme == .dark ? 47 : 42)
+                }.frame(minHeight: 42)
             }
         }.padding(.top, 8)
         .disabled(!history.enabled)
@@ -317,7 +307,6 @@ private struct SettingsApplicationRow<Action: View>: View {
 struct ThermalSettings: View {
     @ObservedObject var monitor: ThermalMonitor
     let spacing: CGFloat
-    @Environment(\.colorScheme) private var scheme
     // 只记下可见范围。正常滚动时不发布位置变化，也不刷新设置行。
     private final class Viewport { var bottom: CGFloat? }
     @PanelState private var viewport = Viewport()
@@ -359,7 +348,7 @@ struct ThermalSettings: View {
                 Spacer(minLength: 8)
                 Toggle("菜单栏显示风扇与温度", isOn: Binding(get: { monitor.enabled }, set: toggleMonitoring))
                     .settingsSwitch()
-            }.frame(minHeight: scheme == .dark ? 55 : 50)
+            }.frame(minHeight: 50)
             Divider().padding(.leading, 34)
             ThermalSettingsReadings(reading: reading, layout: layout)
                 .overlay { ReadingReveal(ready: reading?.available == true).allowsHitTesting(false) }
@@ -512,13 +501,10 @@ private struct MemoryDisplaySettings<Preview: View, ShortcutView: View>: View {
     @Binding var overview: Bool
     let preview: (MonitorMenuStyle, MonitorMemoryStyle) -> Preview
     let shortcut: () -> ShortcutView
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         menuSettings
-        if scheme != .dark {
-            SettingsSection { overviewRows }
-        }
+        SettingsSection { overviewRows }
     }
 
     private var menuSettings: some View {
@@ -532,14 +518,9 @@ private struct MemoryDisplaySettings<Preview: View, ShortcutView: View>: View {
                     SettingsIcon("menubar.rectangle", status ? .teal : .gray)
                     Text("显示内容").foregroundStyle(status ? Color.primary : Color.settingsSecondary)
                     Spacer()
-                    if scheme == .dark {
-                        SettingsSegments(label: "显示内容", items: MonitorMenuStyle.allCases,
-                                         selection: $menuStyle, width: 78, height: 22) { $0.rawValue }
-                    } else {
-                        Picker("显示内容", selection: $menuStyle) {
-                            ForEach(MonitorMenuStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden().frame(width: 112)
-                    }
+                    Picker("显示内容", selection: $menuStyle) {
+                        ForEach(MonitorMenuStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().frame(width: 112)
                 }.frame(minHeight: 40)
                 Divider().padding(.leading, 34)
                 HStack(spacing: 12) {
@@ -561,17 +542,13 @@ private struct MemoryDisplaySettings<Preview: View, ShortcutView: View>: View {
                 }.frame(minHeight: 47)
             }
             .disabled(!status)
-            if scheme == .dark {
-                Divider().padding(.leading, 34)
-                overviewRows
-            }
         }
     }
 
     @ViewBuilder private var overviewRows: some View {
         memorySwitchRow("窗口总览显示所属应用的内存总量", symbol: "rectangle.on.rectangle", tint: .blue, isOn: $overview)
         Divider().padding(.leading, 34)
-        shortcut().frame(minHeight: scheme == .dark ? 41 : 36)
+        shortcut().frame(minHeight: 36)
     }
 }
 
@@ -580,7 +557,6 @@ private struct MemoryAlertSettings: View {
     let threshold: UInt64
     @Binding var alerts: Bool
     @Binding var minutes: Int
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var thresholdRow: some View {
@@ -614,16 +590,10 @@ private struct MemoryAlertSettings: View {
     var body: some View {
         let reminder = memorySwitchRow("持续高占用时提醒我", symbol: "bell.fill", tint: .orange, isOn: $alerts)
         // 阈值也供面板的「高占用」筛选和内存条使用，仅持续时间依赖提醒开关。
-        return SettingsSection(scheme == .dark ? nil : "内存占用") {
-            if scheme == .dark {
-                reminder
-                Divider().padding(.leading, 34)
-                thresholdRow
-            } else {
-                thresholdRow
-                Divider().padding(.leading, 34)
-                reminder
-            }
+        return SettingsSection("内存占用") {
+            thresholdRow
+            Divider().padding(.leading, 34)
+            reminder
             Divider().padding(.leading, 34)
             MemoryDuration(alerts: alerts, minutes: $minutes)
         }
@@ -634,7 +604,6 @@ private struct MemoryAlertSettings: View {
 private struct MemoryDuration: View {
     let alerts: Bool
     @Binding var minutes: Int
-    @Environment(\.colorScheme) private var scheme
     private let durations = [1, 3, 5, 10, 15]
 
     private var durationPicker: some View {
@@ -648,17 +617,9 @@ private struct MemoryDuration: View {
             SettingsIcon("clock", alerts ? .cyan : .gray)
             Text("持续时间").foregroundStyle(alerts ? Color.primary : Color.settingsSecondary)
             Spacer(minLength: 4)
-            if scheme == .dark {
-                ViewThatFits(in: .horizontal) {
-                    SettingsSegments(label: "持续时间", items: durations, selection: $minutes,
-                                     width: 59, height: 22) { "\($0) 分钟" }
-                    durationPicker.fixedSize()
-                }
-            } else {
-                durationPicker.frame(width: 100)
-            }
+            durationPicker.frame(width: 100)
         }
-        .frame(minHeight: scheme == .dark ? 41 : 36)
+        .frame(minHeight: 36)
         .disabled(!alerts)
     }
 }

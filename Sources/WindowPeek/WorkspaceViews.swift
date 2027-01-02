@@ -274,7 +274,7 @@ struct WorkspaceTitle: View {
     @ObservedObject var store = WorkspaceStore.shared
     var body: some View {
         ZStack(alignment:.leading) {
-            Text(store.draft == nil ? "工作区" : "编辑工作区").font(.system(size:18,weight:.semibold))
+            Text(store.draft == nil ? SettingsCategory.desktop.rawValue : "编辑工作区").font(.system(size:15,weight:.semibold))
                 .frame(maxWidth:.infinity,alignment:store.draft == nil ? .leading : .center)
                 .accessibilityAddTraits(.isHeader)
             if store.draft != nil {

@@ -8,47 +8,83 @@ struct WheelSettings: View {
     @Environment(\.accessibilityReduceMotion) private var still
     private var category: WheelKind { WheelKind(rawValue:kind) ?? .image }
     private var options: [WheelJob] { wheel.preferences.items(category) }
+    let layout: SettingsLayout
+
     var body: some View {
-        SettingsSection(grouped:true) {
-            HStack(spacing:14) {
-                Image(systemName:"circle.grid.2x2.fill").font(.title).foregroundStyle(Color.toolLink).frame(width:44,height:44).toolBox()
-                VStack(alignment:.leading,spacing:5) {
-                    Text("拖动文件时显示轮盘").font(.headline)
-                    Text("按住触发键，拖到想用的操作上松开。").foregroundStyle(Color.settingsSecondary).font(.callout)
-                }
+        CompactSettingsGroup {
+            HStack {
+                SettingsIcon("circle.grid.2x2", .blue).frame(width: 18)
+                Text("拖动文件时显示轮盘").fontWeight(.medium)
                 Spacer()
-                Toggle("轮盘",isOn:$wheel.preferences.enabled).labelsHidden().toggleStyle(.switch)
-            }.toolLine(65)
+                Toggle("轮盘", isOn: $wheel.preferences.enabled).settingsSwitch(.small)
+            }
+            .toolLine(layout.scaled(32, 43))
+            .help("按住触发键，拖到想用的操作上松开。")
             Divider()
             HStack {
-                Text("触发键"); Spacer()
-                ToolTabs(items:["⇧ Shift","⌃ Control","⌥ Option"],selected:$wheel.preferences.trigger,height:27,label:"触发键").frame(width:242)
-            }.toolLine()
+                SettingsIcon("keyboard", .indigo).frame(width: 18)
+                Text("触发键")
+                Spacer()
+                let keys = ["⇧ Shift", "⌃ Control", "⌥ Option"]
+                if layout.usesTriggerMenu {
+                    SettingsMenu(label: "触发键", items: keys, selection: $wheel.preferences.trigger, width: 107) { $0 }
+                } else {
+                    ToolTabs(items: keys, selected: $wheel.preferences.trigger, height: 26, label: "触发键")
+                        .frame(width: 254)
+                }
+            }.toolLine(layout.scaled(33, 42))
         }
-        VStack(alignment:.leading,spacing:9) {
-            HStack {
-                Text("轮盘操作").font(.headline); Spacer()
-                Button("试用轮盘…",systemImage:"play.circle",action:wheel.choose).help("选择文件试用轮盘")
-                Divider().frame(height:13).padding(.horizontal,5)
-                Button("恢复默认顺序") { wheel.preferences.order[kind] = nil }
-            }.buttonStyle(.link)
-            ToolTabs(items:WheelKind.allCases.map(\.rawValue),selected:$kind,height:31,label:"文件类型")
-            HStack(spacing:14) {
-                column(0)
-                Divider().padding(.vertical,8)
-                column(4)
-            }.padding(.horizontal,16).frame(height:164).fridayGroup()
-            Text("拖动右侧手柄排序，轮盘从正上方起顺时针排列。").font(.callout).foregroundStyle(Color.settingsSecondary)
+        VStack(alignment: .leading, spacing: layout.scaled(7, 10)) {
+            HStack(spacing: 12) {
+                Text("轮盘操作").font(.system(size: 13.5, weight: .semibold))
+                SettingsMenu(label: "文件类型", items: WheelKind.allCases.map(\.rawValue), selection: $kind, width: 90) { $0 }
+                Spacer()
+                Button("试用轮盘…", action: wheel.choose).foregroundStyle(Color.toolLink)
+                Divider().frame(height: 13)
+                Button("恢复默认顺序") { wheel.preferences.order[kind] = nil }.foregroundStyle(Color.toolLink)
+            }
+            .buttonStyle(SettingsPressStyle())
+            .font(.system(size: 12.5, weight: .medium))
+            .frame(minHeight: 26)
+            VStack(alignment: .leading, spacing: 0) {
+                CompactSettingsGroup(inset: 0) {
+                    HStack(spacing: 15) {
+                        column(0)
+                        column(4)
+                    }
+                    .padding(.horizontal, 15)
+                    .overlay { Color.primary.opacity(0.09).frame(width: 0.5).padding(.vertical, 10).allowsHitTesting(false) }
+                }
+                Text("拖动手柄调整顺序，轮盘从正上方起顺时针排列。")
+                    .font(.callout).foregroundStyle(Color.panel(0x505259, 0xD1D1D6))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .opacity(min(1, max(0, (layout.expansion - 0.65) * 5)))
+                    .frame(height: layout.scaled(0, 25), alignment: .bottom)
+            }
         }
-        SettingsSection("显示与保存",grouped:true) {
+        CompactSettingsGroup("显示与保存") {
             HStack {
-                Text("轮盘大小"); Spacer()
-                ToolTabs(items:["小","标准","大"],selected:$wheel.preferences.scale,height:27,label:"轮盘大小").frame(width:204)
-            }.toolLine()
+                SettingsIcon("arrow.up.left.and.arrow.down.right", .blue).frame(width: 18)
+                Text("轮盘大小")
+                Spacer()
+                ToolTabs(items: ["小","标准","大"], selected: $wheel.preferences.scale,
+                         height: layout.scaled(24, 26), label: "轮盘大小").frame(width: 187)
+            }.toolLine(layout.scaled(34, 40))
             Divider()
-            HStack { Text("默认保存位置"); Spacer(); WheelLocation(value:$wheel.preferences.location) }.toolLine()
+            HStack {
+                SettingsIcon("folder", .orange).frame(width: 18)
+                Text("默认保存位置")
+                Spacer()
+                SettingsMenu(label: "保存位置", items: ["原文件夹", "桌面", "下载"],
+                             selection: $wheel.preferences.location, width: 113) { $0 }
+            }.toolLine(layout.scaled(33, 39))
             Divider()
-            HStack { Text("保留原文件"); Spacer(); Toggle("保留原文件",isOn:$wheel.preferences.keep).labelsHidden().toggleStyle(.switch) }.toolLine()
+            HStack {
+                SettingsIcon("doc.on.doc", .teal).frame(width: 18)
+                Text("保留原文件")
+                Spacer()
+                Toggle("保留原文件", isOn: $wheel.preferences.keep).settingsSwitch(.small)
+            }.toolLine(layout.scaled(34, 40))
         }
     }
     func move(_ j:Int,to i:Int) {
@@ -57,17 +93,30 @@ struct WheelSettings: View {
         list.insert(list.remove(at:j),at:i)
         withAnimation(still ? nil : .smooth(duration:0.16)) { wheel.preferences.order[kind] = list }
     }
+    // 同类文件操作共享图标颜色，拖动排序后颜色跟随操作。
+    private func iconColor(_ job: WheelJob) -> Color {
+        switch job {
+        case .convert, .raster, .folder, .path, .info: .blue
+        case .shrink, .reduce, .zip, .merge: .green
+        case .resize, .extract, .copy, .duplicate: .indigo
+        case .station, .rename: .orange
+        case .stamp, .ocr, .markdown: .teal
+        case .redact, .split, .voice: .red
+        case .cut: .purple
+        }
+    }
+
     func column(_ start: Int) -> some View {
         VStack(spacing:0) {
             ForEach(start..<(start+4),id:\.self) { i in
                 let job = options[i]
                 HStack {
-                    Image(systemName:job.icon).frame(width:18).foregroundStyle(Color.toolLink)
+                    SettingsIcon(job.icon, iconColor(job)).frame(width: 18)
                     Text(job.rawValue)
                     Spacer()
-                    Image(systemName:"line.3.horizontal").foregroundStyle(.secondary).frame(width:24,height:29)
+                    Image(systemName:"line.3.horizontal").foregroundStyle(Color.settingsSecondary).frame(width:24,height:29)
                         .contentShape(Rectangle()).draggable("wheel-\(kind)-\(job.rawValue)")
-                }.toolLine(39).contentShape(Rectangle())
+                }.toolLine(layout.scaled(30.5, 36.5)).contentShape(Rectangle())
                 .focusable()
                 .onMoveCommand { direction in
                     if direction == .up || direction == .down { move(i,to:i+(direction == .up ? -1 : 1)) }
@@ -87,7 +136,7 @@ struct WheelSettings: View {
                 } isTargeted: { inside in
                     if inside { insertion = i } else if insertion == i { insertion = nil }
                 }
-                if i%4 != 3 { Divider().padding(.leading,25) }
+                if i%4 != 3 { Color.settingsLine.frame(height: 0.5).padding(.leading, 25) }
             }
         }
     }

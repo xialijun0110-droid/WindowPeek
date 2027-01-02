@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SettingsExclusions: View {
+    let inset: CGFloat
     @ObservedObject var preferences: Preferences
     @Environment(\.colorScheme) private var scheme
     @StateObject private var catalog = ExclusionCatalog()
@@ -25,9 +26,7 @@ struct SettingsExclusions: View {
                     results(apps, excludedOnly: true)
                 }
                 // 搜索框已在表单边距内，列表的滚动区域延伸到两侧，与其他页面共用边距。
-                .padding(.horizontal, -SettingsLayout.sideInset)
-                .overlay(alignment: .top) { if scheme == .dark { Divider() } }
-                .overlay(alignment: .bottom) { if scheme == .dark { Divider() } }
+                .padding(.horizontal, -inset)
             } else {
                 ProgressView("正在读取应用…").controlSize(.small)
                     .frame(maxWidth: .infinity).padding(.vertical, 24)
@@ -39,7 +38,7 @@ struct SettingsExclusions: View {
 
     private func results(_ apps: [ExclusionCatalog.App], excludedOnly: Bool) -> some View {
         let active = catalog.excludedOnly == excludedOnly
-        return ExclusionList(preferences: preferences, apps: apps, query: catalog.query, excludedOnly: excludedOnly)
+        return ExclusionList(inset: inset, preferences: preferences, apps: apps, query: catalog.query, excludedOnly: excludedOnly)
             .opacity(active ? 1 : 0)
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
@@ -84,6 +83,7 @@ struct SettingsExclusions: View {
 
 // 列表只依赖搜索结果和排除设置，切换筛选时不重新构造行。
 private struct ExclusionList: View {
+    let inset: CGFloat
     @ObservedObject var preferences: Preferences
     let apps: [ExclusionCatalog.App]
     let query: String
@@ -93,7 +93,7 @@ private struct ExclusionList: View {
 
     var body: some View {
         let matches = matchingApps
-        SettingsScrollView {
+        SettingsScrollView(inset: inset) {
             if matches.isEmpty {
                 emptyState
             } else {
@@ -104,11 +104,9 @@ private struct ExclusionList: View {
                         }
                     }
                 }
-                .padding(.horizontal, scheme == .dark ? 4 : 14)
-                .padding(.vertical, scheme == .dark ? 0 : 4)
-                .background {
-                    if scheme == .light { SettingsCardBackground() }
-                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .background(SettingsCardBackground())
             }
         }
     }

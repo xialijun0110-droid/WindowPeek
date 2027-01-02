@@ -95,7 +95,7 @@ final class Preferences: ObservableObject {
     }
 }
 
-private enum SettingsPage: String, CaseIterable {
+enum SettingsPage: String, CaseIterable {
     case general = "通用"
     case shortcuts = "快捷键"
     case windows = "窗口管理"
@@ -153,6 +153,7 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
     fileprivate let thermal: ThermalMonitor
     private let openHistory: () -> Void
     private var window: NSWindow?
+    fileprivate weak var deck: SettingsPages.Deck?
     private var keyMonitor: Any?
 
     fileprivate let selection = SettingsSelection()
@@ -236,9 +237,21 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
         shortcutIssue = (action, shortcutError)
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { refresh() }
-    func windowDidResignKey(_ notification: Notification) { stopRecording(); WorkspaceStore.shared.stopRecording() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        refresh()
+        deck?.schedule()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) { deck?.schedule() }
+
+    func windowDidResignKey(_ notification: Notification) {
+        deck?.pause()
+        stopRecording()
+        WorkspaceStore.shared.stopRecording()
+    }
+
     func windowWillClose(_ notification: Notification) {
+        deck?.pause()
         WorkspaceStore.shared.stopRecording()
         stopRecording()
         window = nil
@@ -391,17 +404,23 @@ final class SettingsController: NSObject, ObservableObject, NSWindowDelegate {
 }
 
 private final class SettingsSelection: ObservableObject {
-    @Published var page: SettingsPage = .general
+    @Published var page: SettingsPage = .general {
+        didSet { if let group = page.category { lastPage[group] = page } }
+    }
+    // 回到某组时恢复上次的子页。菜单栏和搜索直达时也走同一个选中状态。
+    private var lastPage: [SettingsCategory: SettingsPage] = [:]
+
+    func destination(for group: SettingsCategory) -> SettingsPage {
+        lastPage[group] ?? group.pages[0]
+    }
 }
 
 private struct SettingsView: View {
     let controller: SettingsController
     let preferences: Preferences
     @ObservedObject private var selection: SettingsSelection
-    @Environment(\.pixelLength) private var pixelLength
+    @PanelState private var collapsed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
-    @Namespace private var navigationHighlight
 
     init(controller: SettingsController, preferences: Preferences) {
         self.controller = controller
@@ -409,115 +428,99 @@ private struct SettingsView: View {
         selection = controller.selection
     }
 
-    private var toolPage: Bool { [.spaces, .transfer, .wheel, .voice, .development, .uninstall, .island].contains(selection.page) }
-
     var body: some View {
-        HStack(spacing: 0) {
-            ViewThatFits(in: .vertical) {
-                sidebar
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        sidebar.fixedSize(horizontal: false, vertical: true)
+        GeometryReader { window in
+            let layout = SettingsLayout(size: window.size)
+            let inset = layout.inset
+            HStack(spacing: 0) {
+                if !collapsed {
+                    SettingsSidebar(page: selection.page, layout: layout, pick: controller.select,
+                                    destination: selection.destination, suggest: { controller.deck?.suggest($0) },
+                                    hide: { collapsed = true })
+                        .frame(width: SettingsLayout.sidebarWidth(for: window.size.width))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        if collapsed {
+                            FridayToolButton("sidebar.left", "显示侧边栏") { collapsed = false }
+                                .padding(.leading, 68)
+                        }
+                        SettingsHeading(controller: controller, active: selection.page)
+                        SettingsSearch(page: selection.page, select: controller.select)
+                            .frame(width: layout.searchWidth)
                     }
-                    .onChange(of: selection.page, initial: true) { _, page in
-                        proxy.scrollTo(page)
+                    .padding(.horizontal, inset)
+                    .frame(height: layout.headerHeight)
+                    .overlay(alignment: .bottom) { Divider() }
+                    .zIndex(2)
+
+                    if let category = selection.page.category {
+                        GeometryReader { area in
+                            SettingsSegments(label: category.rawValue, items: category.pages,
+                                selection: Binding(get: { selection.page }, set: controller.select),
+                                width: max(1, area.size.width - 4) / CGFloat(category.pages.count),
+                                height: layout.tabsHeight - 4, neutral: true,
+                                symbol: { $0.symbol }, symbolColor: { $0.color },
+                                onPoint: { controller.deck?.suggest($0) }, title: { $0.title })
+                        }
+                        .frame(height: layout.tabsHeight)
+                        .frame(maxWidth: 610)
+                        .padding(.horizontal, inset)
+                        .padding(.top, layout.tabsInset)
                     }
-                }.frame(width: 199)
+                    SettingsPages(page: selection.page, controller: controller, preferences: preferences, layout: layout)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .background(Color.toolCard)
             }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.20), value: selection.page)
-            SettingsPages(page: selection.page, controller: controller, preferences: preferences)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(toolPage ? Color.toolCard : (scheme == .dark ? Color(settingsRGB: 0x1A1E20) : .white))
+            .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: collapsed)
         }
         .ignoresSafeArea(.container, edges: .top)
     }
+}
 
-    private var sidebar: some View {
-        let dark = scheme == .dark
-        let iconSize: CGFloat = dark ? 44 : 34
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: dark ? 6 : 9) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable().frame(width: iconSize, height: iconSize).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(AppBrand.name).font(.system(size: 16, weight: .semibold))
-                    if dark, let version {
-                        Text("版本 \(version)").font(.system(size: 11.5))
-                            .foregroundStyle(Color.settingsSecondary)
-                            .lineLimit(1).minimumScaleFactor(0.85)
-                    }
-                }
-            }
-            .padding(.leading, dark ? 3 : 6).padding(.top, 36).padding(.bottom, dark ? 4 : 8)
-            VStack(spacing: 3) {
-                navigation(.general, .gray)
-                navigation(.shortcuts, .indigo)
-            }
-            Text("工具").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.settingsSecondary)
-                .padding(.leading, 9).frame(height: 23, alignment: .bottom)
-                .padding(.bottom, dark ? 0.5 : 5)
-            VStack(spacing: 3) {
-                navigation(.windows, .blue)
-                navigation(.spaces, .indigo)
-                navigation(.snipping, .teal)
-                navigation(.history, .purple)
-                navigation(.transfer, .orange)
-                navigation(.wheel, .blue)
-                navigation(.voice, .red)
-                navigation(.thermal, .cyan)
-                navigation(.memory, .green)
-                navigation(.development, .indigo)
-                navigation(.island, .indigo)
-                navigation(.uninstall, .red)
-                navigation(.excluded, .orange)
-            }
-            if dark {
-                Divider().padding(.horizontal, 5).padding(.vertical, 5)
+private struct SettingsHeading: View {
+    @ObservedObject var controller: SettingsController
+    let active: SettingsPage
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if active == .spaces {
+                WorkspaceTitle()
             } else {
-                Spacer(minLength: 10)
+                Text(active.category?.rawValue ?? active.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
             }
-            navigation(.about, .gray)
-                .padding(.bottom, dark ? 0 : 13)
-        }
-        .padding(.horizontal, 11)
-        .frame(width: 199)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color(settingsRGB: dark ? (toolPage ? 0x262629 : 0x1C2835) : 0xF1F1F1).allowsHitTesting(false))
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(Color.primary.opacity(dark ? 0.12 : 0.07)).frame(width: pixelLength)
-                .allowsHitTesting(false).accessibilityHidden(true)
-        }
-    }
-
-    private func navigation(_ page: SettingsPage, _ color: Color) -> some View {
-        let selected = selection.page == page
-        let dark = scheme == .dark
-        return Button {
-            controller.select(page)
-        } label: {
-            HStack(spacing: 10) {
-                SettingsIcon(page.symbol, color)
-                Text(page.title).font(.system(size: 13.5, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(dark && selected && !toolPage ? Color(settingsRGB: 0xD6FFEF) : Color.primary)
-                Spacer()
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 29)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: dark && !toolPage ? 14 : 9, style: .continuous)
-                        .fill(Color(settingsRGB: dark ? (toolPage ? 0x29476B : 0x214E49) : 0xCDE0F3))
-                        .matchedGeometryEffect(id: "selection", in: navigationHighlight)
-                        .transition(.identity)
-                        .allowsHitTesting(false)
+            Spacer(minLength: 0)
+            Group {
+                switch active {
+                case .transfer:
+                    Button("打开中转站", systemImage: "tray.full") { controller.run(.transfer) }
+                        .help("打开中转站")
+                case .spaces:
+                    WorkspaceSwitchButton { controller.run(.spaces) }
+                case .memory:
+                    Button("查看系统监控", systemImage: "waveform.path.ecg") { controller.run(.memory) }
+                case .windows:
+                    Button("查看窗口", systemImage: "rectangle.on.rectangle") { controller.run(.overview) }
+                case .snipping:
+                    Button("从剪贴板贴图", systemImage: "doc.on.clipboard") { controller.run(.pin) }
+                        .labelStyle(.iconOnly).help("从剪贴板贴图")
+                    Button("开始截图", systemImage: "viewfinder") { controller.run(.snip) }
+                        .buttonStyle(.borderedProminent)
+                case .history:
+                    HistorySettingsButton(history: controller.history) { controller.run(.history) }
+                case .excluded:
+                    Button("添加应用…", systemImage: "plus", action: controller.addApplications)
+                default: EmptyView()
                 }
             }
-            .contentShape(Rectangle())
+            .font(.system(size: 12, weight: .medium))
+            .disabled(controller.isRecording)
         }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .buttonStyle(SettingsPressStyle())
-        .id(page)
+        .lineLimit(1)
     }
 }
 
@@ -527,73 +530,130 @@ private struct SettingsPages: NSViewRepresentable {
     let controller: SettingsController
     let preferences: Preferences
 
+    let layout: SettingsLayout
+
     final class Deck: NSView {
-        private var pages: [SettingsPage: NSView] = [:]
+        private typealias Host = NSHostingView<SettingsDetail>
+        private var pages: [SettingsPage: Host] = [:]
         private var active: SettingsPage?
+        private var hint: SettingsPage?
+        private var pending: Task<Void, Never>?
         private let entrance = "settingsEntrance"
 
         fileprivate func show(_ page: SettingsPage, controller: SettingsController, preferences: Preferences,
-                              animated: Bool) {
+                              layout: SettingsLayout, animated: Bool) {
             if !animated { layer?.removeAnimation(forKey: entrance) }
+            let host = prepare(page, controller: controller, preferences: preferences, layout: layout)
             guard active != page else { return }
-            let view = prepare(page, controller: controller, preferences: preferences)
             let switching = active != nil
             if let active {
                 window?.makeFirstResponder(nil)
                 pages[active]?.isHidden = true
+                pages[active]?.autoresizingMask = []
             }
-            view.isHidden = false
+            if host.frame != bounds { host.frame = bounds }
+            host.autoresizingMask = [.width, .height]
+            host.isHidden = false
             active = page
+            hint = nil
+            schedule()
 
-            // 旧页先退出。首次开窗交给系统，切页只让当前内容从可读亮度恢复，连点不叠加。
+            // 连点时不重复淡出正文，选中标记可以直接反向。
             guard switching, animated, let layer, layer.animation(forKey: entrance) == nil else { return }
             let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.78
+            fade.fromValue = 0.9
             fade.toValue = 1
-            fade.duration = 0.14
+            fade.duration = 0.10
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer.add(fade, forKey: entrance)
         }
 
-        // 每次只安排下一页。主线程繁忙时不会积压一批过期的预热任务。
-        fileprivate func prepareWhenIdle(controller: SettingsController, preferences: Preferences) {
-            guard pages.count < SettingsPage.allCases.count else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                guard let self, let window = self.window as? SettingsWindow,
-                      window.isVisible, window.isKeyWindow, !window.isMiniaturized else { return }
-                if !window.inLiveResize, window.canPreparePage,
-                   let next = SettingsPage.allCases.first(where: { self.pages[$0] == nil }) {
-                    self.prepare(next, controller: controller, preferences: preferences)
-                }
-                self.prepareWhenIdle(controller: controller, preferences: preferences)
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { pause() } else { schedule() }
+        }
+
+        func pause() {
+            pending?.cancel()
+            pending = nil
+            hint = nil
+        }
+
+        func suggest(_ page: SettingsPage) {
+            guard pages[page] == nil else { return }
+            hint = page
+            schedule()
+        }
+
+        // 窗口重新获取焦点时重新调度。每次最多一个任务，不在失焦期间轮询。
+        func schedule(after delay: Int = 32) {
+            guard pending == nil, window != nil, active != nil,
+                  pages.count < SettingsPage.allCases.count else { return }
+            pending = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.pending = nil
+                self.prepareWhenIdle()
             }
         }
 
-        @discardableResult
-        fileprivate func prepare(_ page: SettingsPage, controller: SettingsController, preferences: Preferences) -> NSView {
-            if let view = pages[page] { return view }
-            let view = NSHostingView(rootView: SettingsDetail(controller: controller, preferences: preferences, active: page))
-            view.sizingOptions = []
-            view.isHidden = true
-            view.frame = bounds
-            view.autoresizingMask = [.width, .height]
-            addSubview(view)
-            pages[page] = view
-            return view
+        private func prepareWhenIdle() {
+            guard let win = window as? SettingsWindow, win.isKeyWindow, !win.isMiniaturized,
+                  let active, let detail = pages[active]?.rootView else { return }
+            guard win.isVisible, !win.inLiveResize, !detail.controller.isRecording, !bounds.isEmpty else {
+                schedule(after: 100)
+                return
+            }
+            guard let next = SettingsPreparation.next(after: active, hint: hint, cached: Set(pages.keys)) else { return }
+            let priority = next == hint || SettingsPreparation.priority.contains(next)
+            guard win.canPreparePage(priority: priority) else {
+                schedule(after: priority ? 24 : 85)
+                return
+            }
+            hint = nil
+            let host = prepare(next, controller: detail.controller, preferences: detail.preferences, layout: detail.metrics)
+            // 让隐藏页在空闲帧完成首次排版，切页只处理可见性。
+            let currentTop = detail.metrics.topHeight(grouped: active.category != nil)
+            let nextTop = detail.metrics.topHeight(grouped: next.category != nil)
+            host.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(1, bounds.height + currentTop - nextTop))
+            host.layoutSubtreeIfNeeded()
+            schedule(after: 72)
+        }
+
+        private func prepare(_ page: SettingsPage, controller: SettingsController,
+                             preferences: Preferences, layout: SettingsLayout) -> Host {
+            if let host = pages[page] {
+                if host.rootView.metrics != layout {
+                    host.rootView = SettingsDetail(controller: controller, preferences: preferences, active: page, metrics: layout)
+                }
+                return host
+            }
+            let host = Host(rootView: SettingsDetail(controller: controller, preferences: preferences,
+                                                     active: page, metrics: layout))
+            host.sizingOptions = []
+            host.isHidden = true
+            host.frame = bounds
+            addSubview(host)
+            pages[page] = host
+            return host
         }
     }
 
     func makeNSView(context: Context) -> Deck {
         let deck = Deck()
         deck.wantsLayer = true
-        deck.show(page, controller: controller, preferences: preferences, animated: false)
-        deck.prepareWhenIdle(controller: controller, preferences: preferences)
+        controller.deck = deck
+        deck.show(page, controller: controller, preferences: preferences, layout: layout, animated: false)
         return deck
     }
 
     func updateNSView(_ deck: Deck, context: Context) {
-        deck.show(page, controller: controller, preferences: preferences,
+        deck.show(page, controller: controller, preferences: preferences, layout: layout,
                   animated: !context.environment.accessibilityReduceMotion)
+    }
+
+    static func dismantleNSView(_ deck: Deck, coordinator: ()) {
+        deck.pause()
     }
 }
 
@@ -613,7 +673,7 @@ private struct RemovalPage: View {
 
     var body: some View {
         RemovalView(model: model)
-            .task(id: selection.page) {
+            .task(id: selection.page == .uninstall) {
                 if selection.page == .uninstall { await model.refresh() }
             }
     }
@@ -624,31 +684,31 @@ private struct SettingsDetail: View {
     @ObservedObject var preferences: Preferences
     let active: SettingsPage
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.colorScheme) private var scheme
     @StateObject private var interaction = SettingsInteraction()
     @FocusState private var focusedAction: HotKeyAction?
 
+    let metrics: SettingsLayout
+
     var body: some View {
         VStack(spacing: 0) {
-            header
             if active == .uninstall {
                 RemovalPage(model: controller.removal, selection: controller.selection)
-                    .frame(maxWidth: 650).padding(.horizontal, SettingsLayout.sideInset)
+                    .frame(maxWidth: 610).padding(.horizontal, metrics.inset)
                     .padding(.top, 6).padding(.bottom, 16)
                     .frame(maxWidth: .infinity)
             } else if active == .excluded {
-                SettingsExclusions(preferences: preferences)
-                    .frame(maxWidth: 610).padding(.horizontal, SettingsLayout.sideInset)
+                SettingsExclusions(inset: metrics.inset, preferences: preferences)
+                    .frame(maxWidth: 610).padding(.horizontal, metrics.inset)
                     .padding(.top, 6).padding(.bottom, 16)
                     .frame(maxWidth: .infinity)
             } else {
                 ScrollViewReader { reader in
-                    SettingsScrollView {
-                        VStack(alignment: .leading, spacing: sectionSpacing) {
-                            pageContent
+                    SettingsScrollView(inset: metrics.inset) {
+                        VStack(alignment: .leading, spacing: active == .wheel ? metrics.scaled(12, sectionSpacing) : sectionSpacing) {
+                            pageContent()
                         }
                         .frame(maxWidth: 610, alignment: .leading)
-                        .padding(.top, SettingsLayout.topInset).padding(.bottom, SettingsLayout.bottomInset)
+                        .padding(.top, metrics.scaled(11, 19)).padding(.bottom, SettingsLayout.bottomInset)
                     }
                     .onChange(of: controller.recording ?? controller.shortcutIssue?.action) { _, action in
                         guard let action, active == controller.selection.page else { return }
@@ -674,7 +734,7 @@ private struct SettingsDetail: View {
         .ignoresSafeArea(.container, edges: .top)
     }
 
-    @ViewBuilder private var pageContent: some View {
+    @ViewBuilder private func pageContent() -> some View {
         switch active {
         case .general: general
         case .shortcuts: shortcuts
@@ -690,12 +750,12 @@ private struct SettingsDetail: View {
             }
         case .transfer:
             TransferSettings(keys: shortcutRow(.transfer, original: .defaultTransfer, compact: true))
-        case .wheel: WheelSettings()
+        case .wheel: WheelSettings(layout: metrics)
         case .voice: VoiceSettings()
         case .development: DeveloperSettings()
         case .spaces: WorkspaceSettings()
         case .uninstall: EmptyView()
-        case .island: IslandSettings(island: .shared)
+        case .island: IslandSettingsPage(selection: controller.selection)
         case .thermal: ThermalSettings(monitor: controller.thermal, spacing: sectionSpacing)
         case .memory:
             let options = MemoryMonitor.shared.options
@@ -710,55 +770,23 @@ private struct SettingsDetail: View {
     }
 
     private var sectionSpacing: CGFloat {
-        if scheme == .dark { return active == .memory ? 12 : 14 }
-        return active == .windows || active == .snipping ? 14 : 18
+        if active == .wheel { return 20 }
+        if active == .transfer { return 16 }
+        if active == .memory { return 14 }
+        return active == .windows || active == .snipping ? 14 : 16
     }
 
     private var iconStyle: SettingsIconStyle {
         switch active {
-        case .windows, .snipping, .transfer, .wheel, .voice, .development, .spaces, .island, .uninstall, .about, .excluded: .plain
+        case .shortcuts, .general: .navigation
+        case .wheel, .transfer, .memory, .history: .detail
         case .thermal: .tinted
-        default: .tile
+        default: .plain
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            if active == .spaces { WorkspaceTitle() }
-            else {
-                Text(active.title).font(.system(size: scheme == .dark ? 20 : 18, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-            }
-            Spacer(minLength: 0)
-            switch active {
-            case .transfer:
-                Button("打开中转站", systemImage: "tray.full") { controller.run(.transfer) }
-            case .spaces:
-                WorkspaceSwitchButton { controller.run(.spaces) }
-            case .memory:
-                Button("查看系统监控", systemImage: "waveform.path.ecg") { controller.run(.memory) }
-            case .windows:
-                Button("查看窗口", systemImage: "rectangle.on.rectangle") { controller.run(.overview) }
-            case .snipping:
-                Button("从剪贴板贴图") { controller.run(.pin) }
-                Button("开始截图", systemImage: "viewfinder") { controller.run(.snip) }.buttonStyle(.borderedProminent)
-            case .history:
-                HistorySettingsButton(history: controller.history) { controller.run(.history) }
-            case .excluded:
-                Button("添加应用…", systemImage: "plus", action: controller.addApplications)
-            default: EmptyView()
-            }
-        }
-        .labelStyle(.titleAndIcon)
-        .font(.system(size: 12, weight: .medium))
-        .disabled(controller.isRecording)
-        .frame(maxWidth: 610, minHeight: 30)
-        .padding(.horizontal, SettingsLayout.sideInset)
-        .padding(.top, scheme == .dark ? 19 : 23).padding(.bottom, scheme == .dark ? 9 : 11)
     }
 
     private var rowDivider: some View {
-        Divider().padding(.leading, 34)
+        Color.settingsLine.frame(height: 0.5).padding(.leading, 34)
     }
 
     private func row(_ title: String, _ symbol: String, _ color: Color, detail: String? = nil,
@@ -780,7 +808,7 @@ private struct SettingsDetail: View {
 
     private func setting(_ title: String, _ symbol: String, _ color: Color, detail: String? = nil,
                          isOn: Binding<Bool>) -> some View {
-        row(title, symbol, color, detail: detail, height: detail == nil ? windowRowHeight : (scheme == .dark ? 62 : 57)) {
+        row(title, symbol, color, detail: detail, height: detail == nil ? windowRowHeight : 57) {
             Toggle(title, isOn: isOn).settingsSwitch()
         }
     }
@@ -801,18 +829,13 @@ private struct SettingsDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: scheme == .dark ? 81 : 71, alignment: .leading)
-        if scheme == .dark {
-            summary
-        } else {
-            SettingsSection { summary }
-        }
+        .frame(maxWidth: .infinity, minHeight: 71, alignment: .leading)
+        SettingsSection { summary }
         SettingsSection("系统权限") {
             accessRow("屏幕录制", detail: "显示窗口缩略图，截取屏幕画面", screen: true)
             rowDivider
             accessRow("辅助功能", detail: "切换、恢复或关闭窗口，自动粘贴历史内容", screen: false)
         }
-        .padding(.top, scheme == .dark ? 8 : 0)
         if !ready {
             DisclosureGroup("已经授权，仍无法使用？") {
                 Text("请重新打开\(AppBrand.name)。仍未生效时，在「隐私与安全性」中移除旧条目，再添加「应用程序」中的\(AppBrand.name)。")
@@ -837,13 +860,12 @@ private struct SettingsDetail: View {
             ))
         }
         .disabled(AppBrand.trial)
-        .padding(.top, ready && scheme == .dark ? 20 : 0)
     }
 
     private func accessRow(_ title: String, detail: String, screen: Bool) -> some View {
         let enabled = screen ? controller.screenAllowed : controller.accessibilityAllowed
         return row(title, screen ? "rectangle.dashed.badge.record" : "accessibility", screen ? .blue : .teal,
-                   detail: detail, height: scheme == .dark ? 67 : 62) {
+                   detail: detail, height: 62) {
             if enabled {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle").foregroundStyle(.green).accessibilityHidden(true)
@@ -877,14 +899,14 @@ private struct SettingsDetail: View {
         case .history: ("剪贴板历史", "开启记录后可搜索并粘贴历史内容", "doc.on.clipboard", .purple)
         case .pin: ("从剪贴板贴图", "截图时贴出选区，平时贴出图片或文字", "pin.fill", .orange)
         }
-        let height: CGFloat = full ? (scheme == .dark ? 58.5 : 56.5)
-            : (active == .windows ? windowRowHeight : (compact ? 36 : (scheme == .dark ? 42.5 : 37.5)))
+        let height: CGFloat = full ? 56.5
+            : (active == .windows ? windowRowHeight : (compact ? 36 : 39))
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
                 SettingsIcon(compact ? "keyboard" : item.icon, compact ? (active == .memory ? .purple : .indigo) : item.color)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(compact ? "全局快捷键" : item.title).fontWeight(full ? .medium : .regular)
+                        Text(active == .transfer ? "快捷键" : (compact ? "全局快捷键" : item.title)).fontWeight(full ? .medium : .regular)
                         if !compact && action == .history {
                             ClipboardShortcutStatus(history: controller.history)
                         }
@@ -946,8 +968,8 @@ private struct SettingsDetail: View {
         .background {
             if full {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(settingsRGB: scheme == .dark ? 0x1A3838 : 0xE8F2FF))
-                    .padding(.horizontal, scheme == .dark ? 0 : -11)
+                    .fill(Color.settingsHighlight)
+                    .padding(.horizontal, -10)
                     .padding(.vertical, 3)
                     .opacity(selected ? 1 : 0)
                     .animation(still ? nil : .easeOut(duration: 0.12), value: selected)
@@ -997,10 +1019,11 @@ private struct SettingsDetail: View {
             .buttonStyle(SettingsPressStyle())
             .accessibilityLabel(interaction.showKeyboard ? "收起键盘示意" : "展开键盘示意")
             if interaction.showKeyboard {
-                SettingsKeyboard(shortcut: preferences.shortcut(for: action), tint: .accentColor)
-                    .frame(maxWidth: 458, minHeight: 154, maxHeight: 154)
-                    .frame(maxWidth: .infinity)
-                    .transition(.opacity)
+                LazyVStack(spacing: 0) {
+                    SettingsKeyboard(shortcut: preferences.shortcut(for: action), tint: .accentColor)
+                        .frame(maxWidth: 458, minHeight: 154, maxHeight: 154)
+                }
+                .transition(.opacity)
             }
         }
         .onChange(of: focusedAction) { _, value in
@@ -1008,7 +1031,7 @@ private struct SettingsDetail: View {
         }
     }
 
-    private var windowRowHeight: CGFloat { scheme == .dark ? 34.5 : 34 }
+    private var windowRowHeight: CGFloat { 34 }
 
     @ViewBuilder private var windowManagement: some View {
         WindowLayoutPreview(width: preferences.thumbnailWidth, columns: preferences.columns)
@@ -1089,7 +1112,7 @@ private struct SettingsDetail: View {
                          selection: $interaction.showingPinGuide, width: 110) { pin in
             pin ? "管理贴图" : "截图与标注"
         }
-        .frame(maxWidth: .infinity, alignment: scheme == .dark ? .leading : .center)
+        .frame(maxWidth: .infinity, alignment: .center)
         SettingsSection {
             if interaction.showingPinGuide {
                 guide("移动与缩放", "arrow.up.left.and.arrow.down.right", .blue, "拖动移位，滚轮或双指缩放")
@@ -1124,7 +1147,7 @@ private struct SettingsDetail: View {
     }
 
     private func guide(_ title: String, _ icon: String, _ color: Color, _ value: String) -> some View {
-        row(title, icon, color, height: scheme == .dark ? 32.5 : 31) {
+        row(title, icon, color, height: 31) {
             Text(value).font(.callout).foregroundStyle(Color.settingsSecondary).multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1165,18 +1188,17 @@ private struct SettingsDetail: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "–"
         let build = info?["CFBundleVersion"] as? String ?? "–"
-        let dark = scheme == .dark
-        let iconSize: CGFloat = dark ? 92 : 102
-        let height: CGFloat = dark ? 56.5 : 53.5
+        let iconSize: CGFloat = 88
+        let height: CGFloat = 53.5
         return VStack(spacing: 0) {
             SettingsLandscape().frame(height: 166)
                 .clipShape(RoundedRectangle(cornerRadius: 11))
                 .overlay {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: iconSize, height: iconSize)
-                        .shadow(color: .black.opacity(0.18), radius: 5, y: 2).offset(y: dark ? 97 : -18)
+                        .shadow(color: .black.opacity(0.18), radius: 5, y: 2).offset(y: -8)
                 }
                 .accessibilityHidden(true)
-            Text(AppBrand.name).font(.system(size: 23, weight: .bold)).padding(.top, dark ? 66 : 24)
+            Text(AppBrand.name).font(.system(size: 23, weight: .bold)).padding(.top, 24)
             Text("版本 \(version) (\(build))").foregroundStyle(Color.settingsSecondary)
                 .textSelection(.enabled).padding(.top, 8)
             SettingsSection {
@@ -1204,7 +1226,7 @@ private struct SettingsDetail: View {
                     }.buttonStyle(SettingsPressStyle())
                 }
             }
-            .padding(.top, dark ? 28 : 43)
+            .padding(.top, 32)
             if let copyright = info?["NSHumanReadableCopyright"] as? String {
                 Text(copyright).font(.callout).foregroundStyle(Color.settingsSecondary)
                     .multilineTextAlignment(.center).padding(.top, 28)
@@ -1225,6 +1247,15 @@ private struct ClipboardShortcutStatus: View {
 }
 
 // 设置窗口会预加载隐藏页，仅在查看系统监控时订阅实时读数。
+// 保留预览的展开状态和示例选项，切到其他页时停止示意波形。
+private struct IslandSettingsPage: View {
+    @ObservedObject var selection: SettingsSelection
+
+    var body: some View {
+        IslandSettings(island: .shared, previewActive: selection.page == .island)
+    }
+}
+
 private struct ActiveMenuPreview: View {
     @ObservedObject var selection: SettingsSelection
     let style: MonitorMenuStyle
@@ -1285,7 +1316,6 @@ private struct HistorySettingsButton: View {
 }
 
 struct SettingsSection<Content: View>: View {
-    @Environment(\.colorScheme) private var scheme
     private let title: String?
     private let grouped: Bool
     private let content: Content
@@ -1297,28 +1327,8 @@ struct SettingsSection<Content: View>: View {
     }
 
     var body: some View {
-        let dark = scheme == .dark
-        VStack(alignment: .leading, spacing: dark ? 10 : 8) {
-            if let title {
-                Text(title).font(.headline).padding(.leading, 1).accessibilityAddTraits(.isHeader)
-            }
-            VStack(alignment: .leading, spacing: 0) { content }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, dark && !grouped ? 4 : 14).padding(.vertical, dark && !grouped ? 0 : 4)
-                .background {
-                    if grouped {
-                        RoundedRectangle(cornerRadius: 11).fill(Color.toolGroup)
-                            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.7))
-                    } else if dark {
-                        VStack(spacing: 0) {
-                            Divider()
-                            Spacer(minLength: 0)
-                            Divider()
-                        }
-                    } else {
-                        SettingsCardBackground()
-                    }
-                }
+        CompactSettingsGroup(title, inset: grouped ? 15 : 14) {
+            VStack(alignment: .leading, spacing: 0) { content }.padding(.vertical, 4)
         }
     }
 }

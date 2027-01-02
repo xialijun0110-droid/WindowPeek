@@ -310,6 +310,7 @@ private struct SessionLine: View {
 
 struct IslandSettings: View {
     @ObservedObject var island: TaskIsland
+    let previewActive: Bool
     @PanelState private var onlyActive = false
     @PanelState private var sample: AgentSession.Phase = .working
     @PanelState private var previewOpen = false
@@ -402,7 +403,7 @@ struct IslandSettings: View {
                     VStack(spacing:12) {
                         Button { previewOpen.toggle() } label: {
                             VStack(spacing: 0) {
-                                IslandCap(sources: previewSources, phase: sample,
+                                IslandCap(sources: previewSources, phase: previewActive ? sample : nil,
                                           count: sample.active ? previewSources.count : 0,
                                           gap: 106, pinned: previewOpen)
                                     .frame(height: 34)
