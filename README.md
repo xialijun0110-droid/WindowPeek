@@ -12,7 +12,7 @@
 <summary>安装、旧版升级与首次打开提示</summary>
 
 <!-- release:start -->
-**[下载星期五 2.6.0](https://github.com/xialijun0110-droid/WindowPeek/releases/download/v2.6.0/WindowPeek-2.6.0.dmg)** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.6.0)
+**[下载星期五 2.6.1](https://github.com/xialijun0110-droid/WindowPeek/releases/download/v2.6.1/WindowPeek-2.6.1.dmg)** · macOS 14 及以上 · Apple 芯片和 Intel 通用版 · [版本说明与 SHA-256](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.6.1)
 
 ## 安装
 
@@ -25,21 +25,21 @@
 
 ## 首次打开提示“Apple 无法验证”
 
-星期五 2.6.0 使用固定的自签名证书，尚未获得 Apple Developer ID 签名和公证。以下两种方法任选其一，仅适用于从[本项目发布页](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.6.0)下载、确认可信的版本。**若提示应用已损坏、含恶意软件或将损害电脑，请停止安装。**
+星期五 2.6.1 使用固定的自签名证书，尚未获得 Apple Developer ID 签名和公证。以下两种方法任选其一，仅适用于从[本项目发布页](https://github.com/xialijun0110-droid/WindowPeek/releases/tag/v2.6.1)下载、确认可信的版本。**若提示应用已损坏、含恶意软件或将损害电脑，请停止安装。**
 
 **通过系统设置打开（推荐）**
 
 在提示框点「完成」，一小时内前往「系统设置 → 隐私与安全性」，向下滚动找到星期五，点「仍要打开」，再按提示确认。详见 [Apple 操作说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。
 
-**通过终端处理（仅限 2.6.0）**
+**通过终端处理（仅限 2.6.1）**
 
 先确认应用已放在 `/Applications/星期五.app`。打开「终端」，复制下面一整行，粘贴并按回车。
 
 ```sh
-(app="/Applications/星期五.app"; [ ! -L "$app" ] && /usr/bin/codesign --verify --deep --strict --all-architectures -R='(cdhash H"8c828d15bb5a555c99d8da9c13cb60988f7c7f7f" or cdhash H"f3b4ba1fd7cfce9de935b134ff5ed777a1aee4d3") and identifier "io.github.xialijun0110-droid.WindowPeek" and certificate leaf = H"f4907714befe29f3128c9e526d49f0c5d62bb5d3"' "$app" && /usr/bin/xattr -drs com.apple.quarantine "$app")
+(app="/Applications/星期五.app"; [ ! -L "$app" ] && /usr/bin/codesign --verify --deep --strict --all-architectures -R='(cdhash H"c571e9cb40d628ff98f64b1ac24568686f433001" or cdhash H"c8b5039e91d628ffacd0457ec1209c38eab22a76") and identifier "io.github.xialijun0110-droid.WindowPeek" and certificate leaf = H"f4907714befe29f3128c9e526d49f0c5d62bb5d3"' "$app" && /usr/bin/xattr -drs com.apple.quarantine "$app")
 ```
 
-这行命令会检查应用是否完整，并核对 2.6.0 的代码签名哈希。只有校验通过，才会移除星期五应用包的下载隔离标记。Mac 的全局安全检查会保持开启，应用仍未经 Apple 公证。
+这行命令会检查应用是否完整，并核对 2.6.1 的代码签名哈希。只有校验通过，才会移除星期五应用包的下载隔离标记。Mac 的全局安全检查会保持开启，应用仍未经 Apple 公证。
 
 执行成功后，回到「应用程序」双击星期五（星期五.app）。若校验失败，请停止操作并核对下载来源和版本。若提示权限不足，请使用上面的系统设置方法，无需加 `sudo`。
 <!-- release:end -->
